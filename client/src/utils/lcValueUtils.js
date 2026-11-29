@@ -208,16 +208,101 @@ export const getCogNetBillBdt = (rec) => {
     return costingKg * qty;
 };
 
-export const isProductMatch = (p1, p2) => {
+const KNOWN_PRODUCT_TRADE_ALIASES = {
+    'wheat bran': 'BRAN',
+    'wheat bran (feed grade)': 'BRAN',
+    'bran': 'BRAN',
+    'red whole lentils': 'MOSUR DAL',
+    'red whole lentils (masur)': 'MOSUR DAL',
+    'mosur dal': 'MOSUR DAL',
+    'masur dal': 'MOSUR DAL',
+    'grass pea': 'KHESHARI DAL',
+    'grass pea (khesari dal)': 'KHESHARI DAL',
+    'kheshari dal': 'KHESHARI DAL',
+    'khesari dal': 'KHESHARI DAL',
+    'groundnut (in shell)': 'GROUND NUT',
+    'ground nut': 'GROUND NUT',
+    'groundnut': 'GROUND NUT',
+    'non basmati boiled rice': 'RICE',
+    'rice': 'RICE',
+    'fresh tomato': 'TOMATO',
+    'tomato': 'TOMATO',
+    'fresh valencia oranges (malta)': 'MALTA',
+    'malta': 'MALTA',
+    'fresh orange': 'ORANGE',
+    'orange': 'ORANGE',
+    'fresh anar (pomegranate)': 'ANAR (POMEGRANATE)',
+    'anar': 'ANAR (POMEGRANATE)',
+    'anar (pomegranate)': 'ANAR (POMEGRANATE)',
+    'drum stick (sozna data)': 'DRUM STICK',
+    'drum stick': 'DRUM STICK',
+    'fresh ginger (non-seed)': 'GINGER',
+    'ginger': 'GINGER',
+    'fresh kinnow': 'KINNOW',
+    'kinnow': 'KINNOW',
+    'fresh dates': 'FRESH DATES',
+    'fresh apple': 'FRESH APPLE',
+    'fresh grapes': 'FRESH GRAPES',
+    'grapes grade b': 'FRESH GRAPES',
+    'chick peas': 'CHICK PEAS',
+    'moth dal': 'MOTH DAL',
+    'mung dal': 'MUNG DAL',
+    'maize': 'MAIZE',
+    'wheat': 'WHEAT',
+    'yellow pea bran': 'YELLOW PEA BRAN',
+    'black matpe': 'BLACK MATPE'
+};
+
+const GENERIC_PRODUCT_WORDS = new Set([
+    'dal', 'fresh', 'whole', 'red', 'yellow', 'green', 'black', 'white',
+    'grade', 'feed', 'shell', 'non', 'seed', 'boiled', 'pea', 'peas',
+    'bran', 'oil', 'mix', 'in'
+]);
+
+/**
+ * Normalizes IP/trade product names (e.g. "RED WHOLE LENTILS") to their canonical
+ * internal ERP catalog product name (e.g. "MOSUR DAL") so Stock, Sales, COG, and LC
+ * records always group and match consistently regardless of whether data was healed.
+ */
+export const normalizeProductName = (name, products = []) => {
+    if (!name) return '';
+    const trimmed = String(name).trim();
+    if (!trimmed) return '';
+    const lower = trimmed.toLowerCase().replace(/\s+/g, ' ');
+
+    if (KNOWN_PRODUCT_TRADE_ALIASES[lower]) {
+        return KNOWN_PRODUCT_TRADE_ALIASES[lower];
+    }
+
+    if (Array.isArray(products) && products.length > 0) {
+        for (const p of products) {
+            if (!p) continue;
+            const cName = String(p.name || p.productName || p.product || '').trim();
+            const ipName = String(p.ipName || p.ipProductName || p.tradeName || '').trim();
+            if (cName && cName.toLowerCase().replace(/\s+/g, ' ') === lower) {
+                return cName.toUpperCase();
+            }
+            if (ipName && cName && ipName.toLowerCase().replace(/\s+/g, ' ') === lower) {
+                return cName.toUpperCase();
+            }
+        }
+    }
+
+    return trimmed.toUpperCase();
+};
+
+export const isProductMatch = (p1, p2, products = []) => {
     if (!p1 || !p2) return false;
-    const s1 = String(p1).toLowerCase().replace(/[^a-z0-9]/g, '');
-    const s2 = String(p2).toLowerCase().replace(/[^a-z0-9]/g, '');
+    const n1 = normalizeProductName(p1, products);
+    const n2 = normalizeProductName(p2, products);
+    const s1 = n1.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const s2 = n2.toLowerCase().replace(/[^a-z0-9]/g, '');
     if (!s1 || !s2) return false;
     if (s1 === s2) return true;
     if (s1.includes(s2) || s2.includes(s1)) return true;
-    const w1 = String(p1).toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2);
-    const w2 = String(p2).toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2);
-    return w1.some(w => w2.includes(w));
+    const w1 = n1.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2 && !GENERIC_PRODUCT_WORDS.has(w));
+    const w2 = n2.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 2 && !GENERIC_PRODUCT_WORDS.has(w));
+    return w1.length > 0 && w2.length > 0 && w1.some(w => w2.includes(w));
 };
 
 const adjustedLcValuesCache = new Map();
@@ -335,6 +420,8 @@ export const getAdjustedLcValues = (record, allStockRecords = [], allSalesRecord
 
     const getProductReceivedQtyKg = (pName) => {
         const receiptsMap = {};
+        let directProductQty = 0;
+        let hasDirectQty = false;
         matchingStocks.forEach(s => {
             const rawDate = s.date || s.receiveDate || s.createdAt || '';
             const dateStr = typeof rawDate === 'string' && rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
@@ -345,21 +432,29 @@ export const getAdjustedLcValues = (record, allStockRecords = [], allSalesRecord
                     const itemPName = item.productName || s.productName || s.product || '';
                     return !pName || isProductMatch(pName, itemPName);
                 });
-                const itemQty = matchingEntries.reduce((iSum, item) => iSum + parseNum(item.inHouseQuantity || item.quantity), 0);
+                const itemQty = matchingEntries.reduce((iSum, item) => iSum + parseNum(item.quantity || item.inHouseQuantity), 0);
                 receiptsMap[key] = (receiptsMap[key] || 0) + itemQty;
             } else {
                 const rootPName = s.productName || s.product || '';
                 if (!pName || isProductMatch(pName, rootPName)) {
-                    const itemQty = parseNum(s.totalLcQuantity) || parseNum(s.inHouseQuantity) || parseNum(s.quantity);
-                    if (!receiptsMap[key]) {
-                        receiptsMap[key] = itemQty;
-                    } else if (!s.totalLcQuantity) {
-                        receiptsMap[key] += itemQty;
+                    // For product-specific matching, never use totalLcQuantity (which is the combined
+                    // shipment total across all products in multi-product LCs). Use this record's own qty.
+                    const ownQty = parseNum(s.quantity) || parseNum(s.inHouseQuantity);
+                    if (pName && ownQty > 0) {
+                        directProductQty += ownQty;
+                        hasDirectQty = true;
+                    } else {
+                        const itemQty = parseNum(s.totalLcQuantity) || ownQty;
+                        if (!receiptsMap[key]) {
+                            receiptsMap[key] = itemQty;
+                        } else if (!s.totalLcQuantity) {
+                            receiptsMap[key] += itemQty;
+                        }
                     }
                 }
             }
         });
-        const rQty = Object.values(receiptsMap).reduce((sum, qty) => sum + qty, 0);
+        const rQty = directProductQty + Object.values(receiptsMap).reduce((sum, qty) => sum + qty, 0);
 
         const bQty = matchingBorderSales.reduce((sum, s) => {
             if (s.items && s.items.length > 0) {
@@ -784,8 +879,9 @@ export const calculateLcConclusion = ({
         }, 0);
     } else if (selectedLcStocks && selectedLcStocks.length > 0) {
         const prodMap = {};
+        const normKey = (name) => normalizeProductName(name || 'default') || 'default';
         selectedLcStocks.forEach(item => {
-            const prodName = item.productName || item.product || 'default';
+            const prodName = normKey(item.productName || item.product);
             if (!prodMap[prodName]) prodMap[prodName] = { inhouse: 0, sale: 0, damage: 0 };
             const qty = parseFloat(item.quantity) || 0;
             const short = parseFloat(item.sweepedQuantity) || 0;
@@ -795,12 +891,12 @@ export const calculateLcConclusion = ({
             prodMap[prodName].inhouse += inhouse;
         });
         (selectedLcDamages || []).forEach(d => {
-            const prodName = d.productName || 'default';
+            const prodName = normKey(d.productName);
             if (!prodMap[prodName]) prodMap[prodName] = { inhouse: 0, sale: 0, damage: 0 };
             prodMap[prodName].damage += (parseFloat(d.quantity || d.itemQty) || 0);
         });
         (selectedLcSales || []).forEach(s => {
-            const prodName = s.productName || s.product || 'default';
+            const prodName = normKey(s.productName || s.product);
             if (!prodMap[prodName]) prodMap[prodName] = { inhouse: 0, sale: 0, damage: 0 };
             prodMap[prodName].sale += (parseFloat(s.quantity) || 0);
         });
@@ -825,12 +921,11 @@ export const calculateLcConclusion = ({
     // 14. Sales Value/kg
     const salesValuePerKg = salesQtyKg > 0 ? (salesValue / salesQtyKg) : 0;
 
-    const clean = (val) => String(val || '').trim().toLowerCase();
+    const clean = (val) => normalizeProductName(val).toLowerCase();
 
     const getProductAvgCost = (prodName, p) => {
-        const targetClean = clean(prodName);
         if (selectedLcCostOfGoods && selectedLcCostOfGoods.length > 0) {
-            const matchingCog = selectedLcCostOfGoods.filter(rec => clean(rec.product) === targetClean);
+            const matchingCog = selectedLcCostOfGoods.filter(rec => isProductMatch(rec.product, prodName));
             if (matchingCog.length > 0) {
                 let totalQty = 0;
                 let totalBill = 0;
@@ -850,7 +945,7 @@ export const calculateLcConclusion = ({
             if (p.purchaseQty > 0 && p.purchasePrice > 0) return p.purchasePrice / p.purchaseQty;
         }
         if (selectedLc?.productsList && Array.isArray(selectedLc.productsList)) {
-            const pItem = selectedLc.productsList.find(item => clean(item.productName || item.product || item.name) === targetClean);
+            const pItem = selectedLc.productsList.find(item => isProductMatch(item.productName || item.product || item.name, prodName));
             if (pItem) {
                 const pRateUsd = parseFloat(pItem.rate) || 0;
                 const pDollarRate = dollarRate || 0;

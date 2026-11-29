@@ -6,7 +6,7 @@ import {
 import axios from '../../../utils/api';
 import { queryClient } from '../../../utils/queryClient';
 import { API_BASE_URL, formatDate } from '../../../utils/helpers';
-import { getAdjustedLcValues, getCogNetBillBdt, getRecCostingKg, calculateLcConclusion } from '../../../utils/lcValueUtils';
+import { getAdjustedLcValues, getCogNetBillBdt, getRecCostingKg, calculateLcConclusion, normalizeProductName, isProductMatch } from '../../../utils/lcValueUtils';
 import CustomDatePicker from '../../shared/CustomDatePicker';
 import { generateProfitLossPDF } from '../../../utils/pdfGenerator';
 
@@ -591,11 +591,11 @@ export default function ProfitLoss({ salesRecords, products }) {
       .map(item => {
         let invNo = item.invoiceNo ? String(item.invoiceNo).trim() : '';
         if (!invNo && costOfGoodsRecords && costOfGoodsRecords.length > 0) {
-          const prodName = (item.productName || item.product || '').trim().toLowerCase();
+          const prodName = item.productName || item.product || '';
           const brandName = (item.brand || item.brandName || '').trim().toLowerCase();
           const matchedWithTruck = costOfGoodsRecords.find(cog => {
             const lcMatch = cleanLc(cog.lcNo) === lcNoClean;
-            const pMatch = (cog.product || '').trim().toLowerCase() === prodName;
+            const pMatch = isProductMatch(cog.product, prodName, products);
             const bMatch = (cog.brand || '').trim().toLowerCase() === brandName;
             const tMatch = item.truckNo && cog.truckNo && String(cog.truckNo).trim().toLowerCase() === String(item.truckNo).trim().toLowerCase();
             return lcMatch && pMatch && bMatch && tMatch && cog.invoiceNo;
@@ -605,7 +605,7 @@ export default function ProfitLoss({ salesRecords, products }) {
           } else {
             const matched = costOfGoodsRecords.find(cog => {
               const lcMatch = cleanLc(cog.lcNo) === lcNoClean;
-              const pMatch = (cog.product || '').trim().toLowerCase() === prodName;
+              const pMatch = isProductMatch(cog.product, prodName, products);
               const bMatch = (cog.brand || '').trim().toLowerCase() === brandName;
               return lcMatch && pMatch && bMatch && cog.invoiceNo;
             });
@@ -614,7 +614,7 @@ export default function ProfitLoss({ salesRecords, products }) {
             } else {
               const matchedProd = costOfGoodsRecords.find(cog => {
                 const lcMatch = cleanLc(cog.lcNo) === lcNoClean;
-                const pMatch = (cog.product || '').trim().toLowerCase() === prodName;
+                const pMatch = isProductMatch(cog.product, prodName, products);
                 return lcMatch && pMatch && cog.invoiceNo;
               });
               if (matchedProd) invNo = matchedProd.invoiceNo;
@@ -837,10 +837,11 @@ export default function ProfitLoss({ salesRecords, products }) {
     if (!selectedLc) return [];
 
     const summaryMap = {};
+    const getCanonicalProd = (rawName) => normalizeProductName(rawName, products) || 'Unknown Product';
 
     // Aggregate stock (arrival) records
     selectedLcStocks.forEach(item => {
-      const prodName = item.productName || item.product || 'Unknown Product';
+      const prodName = getCanonicalProd(item.productName || item.product);
       if (!summaryMap[prodName]) {
         summaryMap[prodName] = {
           productName: prodName,
@@ -861,7 +862,9 @@ export default function ProfitLoss({ salesRecords, products }) {
       const qty = parseFloat(item.quantity) || 0;
       const price = parseFloat(item.purchasedPrice) || 0;
       const shortQty = parseFloat(item.sweepedQuantity) || 0;
-      const inhouseQty = parseFloat(item.inHouseQuantity) || (qty - shortQty);
+      const inhouseQty = (item.inHouseQuantity !== undefined && item.inHouseQuantity !== null && item.inHouseQuantity !== '')
+        ? (parseFloat(item.inHouseQuantity) || 0)
+        : Math.max(0, qty - shortQty);
 
       summaryMap[prodName].purchaseQty += qty;
       summaryMap[prodName].purchasePrice += qty * price;
@@ -875,7 +878,7 @@ export default function ProfitLoss({ salesRecords, products }) {
 
     // Aggregate damage records
     selectedLcDamages.forEach(d => {
-      const prodName = d.productName || 'Unknown Product';
+      const prodName = getCanonicalProd(d.productName);
       if (!summaryMap[prodName]) {
         summaryMap[prodName] = {
           productName: prodName,
@@ -912,7 +915,7 @@ export default function ProfitLoss({ salesRecords, products }) {
       items.forEach(item => {
         const itemLc = (item.lcNo !== undefined && item.lcNo !== null) ? item.lcNo : (sale.lcNo || '');
 
-        const prodName = item.productName || item.product || 'Unknown Product';
+        const prodName = getCanonicalProd(item.productName || item.product);
         const brandEntries = (item.brandEntries && item.brandEntries.length > 0)
           ? item.brandEntries
           : [{ quantity: item.quantity, totalAmount: item.totalAmount || (parseFloat(item.quantity) * parseFloat(item.unitPrice)) || 0 }];
@@ -950,7 +953,7 @@ export default function ProfitLoss({ salesRecords, products }) {
     });
 
     return Object.values(summaryMap);
-  }, [selectedLc, selectedLcStocks, selectedLcDamages, salesRecords, returnQtyMap]);
+  }, [selectedLc, selectedLcStocks, selectedLcDamages, salesRecords, returnQtyMap, products]);
 
   // LC Conclusion summary statement data matching the conclusion sheet
   const conclusionData = useMemo(() => {
@@ -1016,12 +1019,9 @@ export default function ProfitLoss({ salesRecords, products }) {
 
   // Helper to get product-wise average cost (COG cost if available, otherwise inhouse/purchase cost)
   const getProductAvgCost = (prodName, prodSummaryItem = null) => {
-    const clean = (val) => String(val || '').trim().toLowerCase();
-    const targetClean = clean(prodName);
-
     // 1. Check Cost of Goods (COG)
     if (useActualCog && selectedLcCostOfGoods && selectedLcCostOfGoods.length > 0) {
-      const matchingCog = selectedLcCostOfGoods.filter(rec => clean(rec.product) === targetClean);
+      const matchingCog = selectedLcCostOfGoods.filter(rec => isProductMatch(rec.product, prodName, products));
       if (matchingCog.length > 0) {
         let totalQty = 0;
         let totalBill = 0;
@@ -1049,7 +1049,7 @@ export default function ProfitLoss({ salesRecords, products }) {
 
     // 3. Fallback from selectedLcStocks
     if (selectedLcStocks && selectedLcStocks.length > 0) {
-      const matchingStocks = selectedLcStocks.filter(item => clean(item.productName || item.product) === targetClean);
+      const matchingStocks = selectedLcStocks.filter(item => isProductMatch(item.productName || item.product, prodName, products));
       if (matchingStocks.length > 0) {
         let stockQty = 0;
         let stockVal = 0;
@@ -1148,6 +1148,7 @@ export default function ProfitLoss({ salesRecords, products }) {
     const targetLcClean = hasLcFilter ? cleanLc(selectedLcNo) : '';
 
     const productStockMap = {};
+    const getCanonicalProd = (rawName) => normalizeProductName(rawName, products) || 'Unknown Product';
 
     // 1. Aggregate stock arrivals
     stockRecords.forEach(item => {
@@ -1157,8 +1158,8 @@ export default function ProfitLoss({ salesRecords, products }) {
       if (hasLcFilter && cleanLc(item.lcNo) !== targetLcClean) return;
       if (!hasLcFilter && !isDateInRange(item.date || item.createdAt || item.receiveDate)) return;
 
-      const prodName = item.productName || item.product || 'Unknown Product';
-      if (selectedProduct !== 'All' && prodName !== selectedProduct) return;
+      const prodName = getCanonicalProd(item.productName || item.product);
+      if (selectedProduct !== 'All' && !isProductMatch(prodName, selectedProduct, products)) return;
 
       if (!productStockMap[prodName]) {
         productStockMap[prodName] = { productName: prodName, purchaseQty: 0, purchasePrice: 0, inhouseQty: 0, saleQty: 0, damageQty: 0, fallbackPrice: 0 };
@@ -1167,7 +1168,7 @@ export default function ProfitLoss({ salesRecords, products }) {
       const qty = parseFloat(item.quantity) || 0;
       const price = parseFloat(item.purchasedPrice) || getPurchasePrice(prodName, item.brand);
       const shortQty = parseFloat(item.sweepedQuantity) || 0;
-      const inhouseQty = (item.inHouseQuantity !== undefined && item.inHouseQuantity !== null)
+      const inhouseQty = (item.inHouseQuantity !== undefined && item.inHouseQuantity !== null && item.inHouseQuantity !== '')
         ? (parseFloat(item.inHouseQuantity) || 0)
         : Math.max(0, qty - shortQty);
 
@@ -1194,8 +1195,8 @@ export default function ProfitLoss({ salesRecords, products }) {
           const entryLc = (entry.lcNo !== undefined && entry.lcNo !== null) ? entry.lcNo : itemLc;
           if (hasLcFilter && cleanLc(entryLc) !== targetLcClean) return;
 
-          const prodName = item.productName || item.product || 'Unknown Product';
-          if (selectedProduct !== 'All' && prodName !== selectedProduct) return;
+          const prodName = getCanonicalProd(item.productName || item.product);
+          if (selectedProduct !== 'All' && !isProductMatch(prodName, selectedProduct, products)) return;
 
           if (!productStockMap[prodName]) {
             productStockMap[prodName] = { productName: prodName, purchaseQty: 0, purchasePrice: 0, inhouseQty: 0, saleQty: 0, damageQty: 0, fallbackPrice: getPurchasePrice(prodName), salePrice: 0 };
@@ -1214,8 +1215,8 @@ export default function ProfitLoss({ salesRecords, products }) {
       if (hasLcFilter && cleanLc(d.lcNo) !== targetLcClean) return;
       if (!hasLcFilter && !isDateInRange(d.date || d.createdAt)) return;
 
-      const prodName = d.productName || 'Unknown Product';
-      if (selectedProduct !== 'All' && prodName !== selectedProduct) return;
+      const prodName = getCanonicalProd(d.productName);
+      if (selectedProduct !== 'All' && !isProductMatch(prodName, selectedProduct, products)) return;
 
       if (!productStockMap[prodName]) {
         productStockMap[prodName] = { productName: prodName, purchaseQty: 0, purchasePrice: 0, inhouseQty: 0, saleQty: 0, damageQty: 0, fallbackPrice: parseFloat(d.price) || getPurchasePrice(prodName), salePrice: 0 };
