@@ -1212,11 +1212,11 @@ setInterval(() => {
 
 apiRouter.post('/api/pdf-preview/register', (req, res) => {
   try {
-    const { fileName, pdfBase64 } = req.body;
+    const { fileName, pdfBase64, token: clientToken } = req.body;
     if (!pdfBase64) {
       return res.status(400).json({ error: 'Missing PDF data' });
     }
-    const token = crypto.randomBytes(12).toString('hex');
+    const token = clientToken || crypto.randomBytes(12).toString('hex');
     const buffer = Buffer.from(pdfBase64, 'base64');
     pdfPreviewStore.set(token, {
       fileName: fileName || 'Document.pdf',

@@ -4926,7 +4926,8 @@ export const generateCustomerReportPDF = async (
         doc.line(pageWidth - margin - sigWidth, finalY, pageWidth - margin, finalY);
         doc.text("AUTHORIZED SIGNATURE", pageWidth - margin - sigWidth / 2, finalY + 5, { align: 'center' });
 
-        openPdfDocument(doc, `Customer_Report${filters?.date ? '_' + filters.date : ''}`);
+        const dateSuffix = asOfDate ? `_${asOfDate}` : (dateStr ? `_${dateStr}` : '');
+        openPdfDocument(doc, `Customer_Report${dateSuffix}`);
     } catch (error) {
         console.error("Customer Report PDF Generation Error:", error);
         alert(`Failed to generate Customer Report PDF: ${error.message}`);

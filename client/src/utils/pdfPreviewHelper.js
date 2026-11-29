@@ -54,25 +54,7 @@ export const openPdfDocument = (doc, rawFileName = 'Document') => {
     const randomToken = Math.random().toString(36).substring(2, 10);
     const previewUrl = `/api/pdf-preview/${randomToken}/${encodeURIComponent(pdfFileName)}`;
 
-    // 1. Cache in Service Worker Cache if supported
-    let swCached = false;
-    if (typeof window !== 'undefined' && 'caches' in window) {
-        try {
-            caches.open('pdf-preview-cache').then((cache) => {
-                const swResponse = new Response(pdfBlob, {
-                    headers: {
-                        'Content-Type': 'application/pdf',
-                        'Content-Disposition': `inline; filename="${pdfFileName}"`,
-                        'Cache-Control': 'no-cache'
-                    }
-                });
-                cache.put(previewUrl, swResponse).catch(() => {});
-            });
-            swCached = true;
-        } catch (_) {}
-    }
-
-    // 2. Open popup tab synchronously to prevent browser popup blockers
+    // Open popup tab synchronously to prevent browser popup blockers
     let newTab = null;
     try {
         newTab = window.open('about:blank', '_blank');
@@ -81,7 +63,7 @@ export const openPdfDocument = (doc, rawFileName = 'Document') => {
         }
     } catch (_) {}
 
-    // Helper: Register with backend as fallback
+    // Helper: Register with backend as reliable store
     const registerWithBackend = async () => {
         try {
             const reader = new FileReader();
@@ -98,12 +80,12 @@ export const openPdfDocument = (doc, rawFileName = 'Document') => {
             const regRes = await fetch('/api/pdf-preview/register', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ fileName: pdfFileName, pdfBase64 })
+                body: JSON.stringify({ fileName: pdfFileName, pdfBase64, token: randomToken })
             });
 
             if (regRes.ok) {
                 const { token } = await regRes.json();
-                const serverUrl = `/api/pdf-preview/${token}/${encodeURIComponent(pdfFileName)}`;
+                const serverUrl = `/api/pdf-preview/${token || randomToken}/${encodeURIComponent(pdfFileName)}`;
                 if (newTab && !newTab.closed) {
                     newTab.location.replace(serverUrl);
                 } else if (!newTab) {
@@ -115,28 +97,48 @@ export const openPdfDocument = (doc, rawFileName = 'Document') => {
             console.warn('[PDF] Backend preview register failed, using blob fallback:', err);
         }
 
-        // Fallback: Blob URL
+        // Fallback: Direct Blob URL
         const blobURL = URL.createObjectURL(pdfBlob);
         registerBlobFileName(blobURL, pdfFileName);
         if (newTab && !newTab.closed) {
-            newTab.location.href = blobURL;
+            newTab.location.replace(blobURL);
         } else if (!newTab) {
             doc.save(pdfFileName);
         }
         return blobURL;
     };
 
-    // If Service Worker is active and cached, navigate tab immediately
-    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker.controller && swCached) {
-        if (newTab && !newTab.closed) {
-            newTab.location.replace(previewUrl);
+    // Attempt Service Worker caching and wait for cache write to finish before navigating
+    (async () => {
+        let swSuccess = false;
+        if (typeof window !== 'undefined' && 'caches' in window && typeof navigator !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker.controller) {
+            try {
+                const cache = await caches.open('pdf-preview-cache');
+                const swResponse = new Response(pdfBlob, {
+                    headers: {
+                        'Content-Type': 'application/pdf',
+                        'Content-Disposition': `inline; filename="${pdfFileName}"`,
+                        'Cache-Control': 'no-cache'
+                    }
+                });
+                await cache.put(previewUrl, swResponse);
+                swSuccess = true;
+                if (newTab && !newTab.closed) {
+                    newTab.location.replace(previewUrl);
+                } else if (!newTab) {
+                    window.open(previewUrl, '_blank');
+                }
+                // Also register with backend in background so reload works
+                registerWithBackend().catch(() => {});
+            } catch (err) {
+                console.warn('[PDF] Service worker cache failed:', err);
+            }
         }
-        // Also register with backend in background in case user reloads the new tab
-        registerWithBackend().catch(() => {});
-        return previewUrl;
-    } else {
-        // Otherwise wait for backend register and then navigate
-        registerWithBackend();
-        return previewUrl;
-    }
+
+        if (!swSuccess) {
+            await registerWithBackend();
+        }
+    })();
+
+    return previewUrl;
 };
