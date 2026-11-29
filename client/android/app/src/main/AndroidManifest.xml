@@ -47,7 +47,7 @@
             android:stopWithTask="false"
             android:foregroundServiceType="location" />
 
-        <!-- Automatic boot recovery receiver -->
+        <!-- Automatic boot & update recovery receiver -->
         <receiver
             android:name=".BootReceiver"
             android:enabled="true"
@@ -55,8 +55,15 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <!-- Android 12-15 safe AlarmManager heartbeat & revival receiver -->
+        <receiver
+            android:name=".MdmAlarmReceiver"
+            android:enabled="true"
+            android:exported="false" />
     </application>
 
     <!-- Permissions -->
@@ -69,7 +76,6 @@
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />

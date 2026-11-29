@@ -222,6 +222,21 @@ function deduplicateDeviceList(list) {
 }
 
 module.exports = function createMdmRouter(io) {
+  // In-memory queue of admin-triggered remote ping requests (deviceId -> requestedAt ms)
+  // Allows native background service / WorkManager to fulfill pings even when the app WebView is closed.
+  const pendingPingRequests = new Map();
+  const PENDING_PING_TTL_MS = 5 * 60 * 1000; // 5 minutes
+
+  const hasPendingPing = (deviceId) => {
+    const ts = pendingPingRequests.get(deviceId);
+    if (!ts) return false;
+    if (Date.now() - ts > PENDING_PING_TTL_MS) {
+      pendingPingRequests.delete(deviceId);
+      return false;
+    }
+    return true;
+  };
+
   // Middleware to ensure user is authenticated for management endpoints
   const requireAdminAuth = (req, res, next) => {
     if (!req.session || !req.session.user) {
@@ -473,9 +488,19 @@ module.exports = function createMdmRouter(io) {
       const shiftInfo = await evaluateDeviceShift(device, now);
       const isWithinShift = shiftInfo.isWithinShift;
 
+      const isForcedRefresh = Boolean(req.body.isForcedRefresh);
+      let pingRequested = false;
+      if (isForcedRefresh) {
+        pendingPingRequests.delete(deviceId);
+      } else if (hasPendingPing(deviceId)) {
+        pingRequested = true;
+        pendingPingRequests.delete(deviceId);
+      }
+
       // If device has shift-based tracking and current time is outside shift hours,
       // update device connectivity & battery telemetry, but do NOT log location breadcrumbs
-      if (device.trackingMode === 'shift' && !isWithinShift) {
+      // (unless this is an explicit admin-requested forced refresh).
+      if (device.trackingMode === 'shift' && !isWithinShift && !isForcedRefresh) {
         await device.save();
 
         if (io) {
@@ -502,6 +527,7 @@ module.exports = function createMdmRouter(io) {
           recorded: false,
           isWithinShift: false,
           status: device.status,
+          pingRequested,
           message: 'Off-shift: location telemetry paused',
           shift: shiftInfo,
           timestamp: now
@@ -575,6 +601,7 @@ module.exports = function createMdmRouter(io) {
         recorded: hasValidCoords,
         isWithinShift: true,
         status: device.status,
+        pingRequested,
         shift: shiftInfo,
         timestamp: now
       });
@@ -907,13 +934,16 @@ module.exports = function createMdmRouter(io) {
     }
   });
 
-  // 9. Dispatch on-demand ping request to active device via Socket.IO
+  // 9. Dispatch on-demand ping request to active device via Socket.IO + native background queue
   router.post('/devices/:id/ping', requireAdminAuth, async (req, res) => {
     try {
       const device = await DeviceRegistry.findById(req.params.id);
       if (!device) {
         return res.status(404).json({ success: false, message: 'Device not found' });
       }
+
+      // Queue for native background service / WorkManager in case the app WebView is closed
+      pendingPingRequests.set(device.deviceId, Date.now());
 
       if (io) {
         io.emit('mdm_ping_request', {

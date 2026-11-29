@@ -161,9 +161,10 @@ public class MainActivity extends BridgeActivity implements View.OnApplyWindowIn
     }
 
     private void checkAndStartMdmService() {
+        MdmWatchdogWorker.schedule(this);
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-            MdmLocationService.startService(this);
+            MdmLocationService.startServiceSafe(this, null);
         }
     }
 
@@ -176,13 +177,6 @@ public class MainActivity extends BridgeActivity implements View.OnApplyWindowIn
         }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             permissionsNeeded.add(Manifest.permission.ACCESS_COARSE_LOCATION);
-        }
-
-        // 2. Notifications (Required for foreground service on Android 13+)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                permissionsNeeded.add(Manifest.permission.POST_NOTIFICATIONS);
-            }
         }
 
         if (!permissionsNeeded.isEmpty()) {
