@@ -12,6 +12,7 @@ import { formatFirstName } from '../IPManagement/IPManagement';
 import ReportFormatModal from '../../shared/ReportFormatModal';
 import TableScrollNav from '../../shared/TableScrollNav';
 import { getSocket } from '../../../utils/socket';
+import { watchAndScrollToHighlight } from '../../../utils/notifNavigation';
 
 const LCExpense = ({ currentUser, addNotification, onDeleteConfirm, refreshKey, highlightId, isRequestedNotif }) => {
     const [localHighlightId, setLocalHighlightId] = useState(null);
@@ -89,34 +90,7 @@ const LCExpense = ({ currentUser, addNotification, onDeleteConfirm, refreshKey, 
         setSearchQuery('');
         setExpenseFilters(initialExpenseFilterState);
 
-        const scrollToRow = () => {
-            if (!activeHighlightId) return false;
-            const targetStr = String(activeHighlightId).trim().toLowerCase();
-            const targetDigitsStr = targetStr.replace(/\D/g, '');
-            const keys = Object.keys(rowRefs.current);
-            const matchedKey = keys.find(k => {
-                const cleanK = k.trim().toLowerCase();
-                const cleanKDigits = cleanK.replace(/\D/g, '');
-                if (cleanK === targetStr) return true;
-                if (targetDigitsStr && cleanKDigits && cleanKDigits === targetDigitsStr) return true;
-                if (cleanK.length >= 4 && targetStr.length >= 4 && (cleanK.includes(targetStr) || targetStr.includes(cleanK))) return true;
-                return false;
-            });
-            const el = matchedKey ? rowRefs.current[matchedKey] : (rowRefs.current[activeHighlightId] || (targetDigitsStr && rowRefs.current[targetDigitsStr]));
-            if (el) {
-                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                return true;
-            }
-            return false;
-        };
-
-        const timeouts = [50, 150, 350, 700, 1200].map(delay =>
-            setTimeout(() => {
-                scrollToRow();
-            }, delay)
-        );
-
-        return () => timeouts.forEach(clearTimeout);
+        return watchAndScrollToHighlight(rowRefs, activeHighlightId);
     }, [activeHighlightId, expenses]);
 
     const initialFormData = {

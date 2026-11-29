@@ -13,6 +13,7 @@ import TableScrollNav from '../../shared/TableScrollNav';
 import { decryptData } from '../../../utils/encryption';
 import { formatFirstName } from '../IPManagement/IPManagement';
 import { getSocket } from '../../../utils/socket';
+import { watchAndScrollToHighlight } from '../../../utils/notifNavigation';
 
 import { getLcMilestoneFinances } from '../../../utils/lcValueUtils';
 export { getLcMilestoneFinances };
@@ -31,50 +32,32 @@ const InsurancePayment = ({ currentUser: propCurrentUser, addNotification, highl
     const [sortConfig, setSortConfig] = useState({ key: 'date', direction: 'desc' });
 
     const rowRefs = useRef({});
-        useEffect(() => {
+    useEffect(() => {
         if (!highlightId) return;
 
         const cleanH = String(highlightId).toLowerCase().trim();
-        const targetItem = payments.find(p => 
-            (p.lcNo && (String(p.lcNo).toLowerCase().trim() === cleanH || cleanH.includes(String(p.lcNo).toLowerCase().trim()))) ||
-            (p.companyName && (String(p.companyName).toLowerCase().trim() === cleanH || cleanH.includes(String(p.companyName).toLowerCase().trim()))) ||
-            (p.reference && (String(p.reference).toLowerCase().trim() === cleanH || cleanH.includes(String(p.reference).toLowerCase().trim()))) ||
-            String(p._id) === cleanH
+        const cleanHNoComma = cleanH.replace(/,/g, '');
+        const targetItem = payments.find(p =>
+            String(p._id) === cleanH ||
+            (p.lcNo && (String(p.lcNo).toLowerCase().trim() === cleanHNoComma || cleanHNoComma.includes(String(p.lcNo).toLowerCase().trim()))) ||
+            (p.reference && p.reference !== '-' && (String(p.reference).toLowerCase().trim() === cleanH || cleanH.includes(String(p.reference).toLowerCase().trim()))) ||
+            (p.amount && (String(p.amount).replace(/,/g, '').trim() === cleanHNoComma || (typeof p.amount === 'number' && String(p.amount.toFixed(2)).replace(/,/g, '').trim() === cleanHNoComma))) ||
+            (p.companyName && (String(p.companyName).toLowerCase().trim() === cleanH || cleanH.includes(String(p.companyName).toLowerCase().trim())))
         );
 
         if (targetItem) {
             const isReq = (targetItem.status || '').toLowerCase() === 'requested';
-            if (isReq) {
-                setIsRequestedOnly(true);
-            }
+            setIsRequestedOnly(isReq);
+        } else if (isRequestedNotif) {
+            setIsRequestedOnly(true);
+        } else {
+            setIsRequestedOnly(false);
         }
 
-        const scrollToRow = () => {
-            if (!highlightId) return false;
-            const target = String(highlightId).trim().toLowerCase();
-            const keys = Object.keys(rowRefs.current);
-            const matchedKey = keys.find(k => {
-                const cleanK = k.trim().toLowerCase();
-                return cleanK === target || cleanK.includes(target) || target.includes(cleanK);
-            });
-            const el = matchedKey ? rowRefs.current[matchedKey] : rowRefs.current[highlightId];
-            if (el) {
-                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                return true;
-            }
-            return false;
-        };
+        setSearchQuery('');
 
-        const t1 = setTimeout(() => {
-            if (!scrollToRow()) {
-                const t2 = setTimeout(() => {
-                    if (!scrollToRow()) { setSearchQuery(""); setTimeout(scrollToRow, 300); }
-                }, 700);
-                return () => clearTimeout(t2);
-            }
-        }, 250);
-        return () => clearTimeout(t1);
-    }, [highlightId, payments]);
+        return watchAndScrollToHighlight(rowRefs, highlightId);
+    }, [highlightId, payments, isRequestedNotif]);
 
     const [localCurrentUser] = useState(() => {
         try {

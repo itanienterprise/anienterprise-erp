@@ -13,6 +13,7 @@ import { formatFirstName } from '../IPManagement/IPManagement';
 import CustomDatePicker from '../../shared/CustomDatePicker';
 import PaginationBar from '../../shared/PaginationBar';
 import { getSocket } from '../../../utils/socket';
+import { watchAndScrollToHighlight, computePageForMatch } from '../../../utils/notifNavigation';
 import PurchaseReport from './PurchaseReport';
 import '../Sale/SaleManagement.css';
 
@@ -50,7 +51,11 @@ const PurchaseManagement = ({ currentUser, addNotification, fetchStockRecords, r
     useEffect(() => {
         if (!highlightId) return;
 
-        const targetItem = purchases.find(p => p.purchaseNo === highlightId || p._id === highlightId);
+        const cleanH = String(highlightId).toLowerCase().trim();
+        const targetItem = purchases.find(p =>
+            (p.purchaseNo && String(p.purchaseNo).toLowerCase().trim() === cleanH) ||
+            String(p._id) === cleanH
+        );
         if (targetItem) {
             const isReq = (targetItem.status || '').toLowerCase() === 'requested';
             setIsRequestedOnly(isReq);
@@ -59,29 +64,7 @@ const PurchaseManagement = ({ currentUser, addNotification, fetchStockRecords, r
         } else {
             setIsRequestedOnly(false);
         }
-
-        const scrollToRow = () => {
-            if (!highlightId) return false;
-            const target = String(highlightId).trim().toLowerCase();
-            const keys = Object.keys(rowRefs.current);
-            const matchedKey = keys.find(k => k.trim().toLowerCase() === target || k.trim().toLowerCase().includes(target) || target.includes(k.trim().toLowerCase()));
-            const el = matchedKey ? rowRefs.current[matchedKey] : rowRefs.current[highlightId];
-            if (el) {
-                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                return true;
-            }
-            return false;
-        };
-        const t1 = setTimeout(() => {
-            if (!scrollToRow()) {
-                const t2 = setTimeout(() => {
-                    if (!scrollToRow()) { setSearchQuery(''); setTimeout(scrollToRow, 300); }
-                }, 700);
-                return () => clearTimeout(t2);
-            }
-        }, 250);
-        return () => clearTimeout(t1);
-    }, [highlightId, purchases]);
+    }, [highlightId, purchases, isRequestedNotif]);
 
     const [activeProductDropdown, setActiveProductDropdown] = useState(null);
     const [productSearch, setProductSearch] = useState('');
@@ -878,6 +861,35 @@ const PurchaseManagement = ({ currentUser, addNotification, fetchStockRecords, r
         const start = (currentPage - 1) * pageSize;
         return filteredPurchases.slice(start, start + pageSize);
     }, [filteredPurchases, currentPage, pageSize]);
+
+    useEffect(() => {
+        if (!highlightId) return;
+        const cleanH = String(highlightId).toLowerCase().trim();
+        const matcher = (p) =>
+            String(p._id) === cleanH ||
+            (p.purchaseNo && String(p.purchaseNo).toLowerCase().trim() === cleanH);
+
+        const targetPage = computePageForMatch(filteredPurchases, matcher, pageSize);
+        if (targetPage !== null) {
+            if (currentPage !== targetPage) {
+                setCurrentPage(targetPage);
+            }
+        } else if (purchases.some(matcher)) {
+            if (searchQuery) setSearchQuery('');
+            setFilters(prev => ({
+                ...prev,
+                status: ['all'],
+                quickRange: 'all',
+                startDate: '',
+                endDate: '',
+                customer: '',
+                product: '',
+                warehouse: ''
+            }));
+        }
+
+        return watchAndScrollToHighlight(rowRefs, highlightId);
+    }, [highlightId, filteredPurchases, pageSize]);
 
     const filteredCustomers = useMemo(() => {
         if (!customerSearch) return customersList;

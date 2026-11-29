@@ -20,6 +20,7 @@ import { IPDetailsModal } from '../IPManagement/IPDetailsModal';
 import { formatFirstName } from '../IPManagement/IPManagement';
 import { trackUserAction } from '../../../utils/activityTracker';
 import { getSocket } from '../../../utils/socket';
+import { watchAndScrollToHighlight, computePageForMatch } from '../../../utils/notifNavigation';
 
 // Memoized Mobile PI Card for high performance on Android APK and mobile devices
 const PiMobileCard = React.memo(({
@@ -1201,27 +1202,7 @@ function PI({
     const [autoFilledPair, setAutoFilledPair] = useState({ exp: '', imp: '' });
     useEffect(() => {
         if (!highlightId) return;
-        const scrollToRow = () => {
-            if (!highlightId) return false;
-            const target = String(highlightId).trim().toLowerCase();
-            const keys = Object.keys(rowRefs.current);
-            const matchedKey = keys.find(k => k.trim().toLowerCase() === target || k.trim().toLowerCase().includes(target) || target.includes(k.trim().toLowerCase()));
-            const el = matchedKey ? rowRefs.current[matchedKey] : rowRefs.current[highlightId];
-            if (el) {
-                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                return true;
-            }
-            return false;
-        };
-        const t1 = setTimeout(() => {
-            if (!scrollToRow()) {
-                const t2 = setTimeout(() => {
-                    if (!scrollToRow()) { setSearchQuery(""); setTimeout(scrollToRow, 300); }
-                }, 700);
-                return () => clearTimeout(t2);
-            }
-        }, 250);
-        return () => clearTimeout(t1);
+        setShowForm(false);
     }, [highlightId]);
 
     const [submitStatus, setSubmitStatus] = useState(null);
@@ -5624,6 +5605,22 @@ function PI({
         const start = (currentPage - 1) * pageSize;
         return sortedRecords.slice(start, start + pageSize);
     }, [sortedRecords, currentPage, pageSize]);
+
+    useEffect(() => {
+        if (!highlightId) return;
+        const cleanH = String(highlightId).toLowerCase().trim();
+        const matcher = (r) =>
+            String(r._id) === cleanH ||
+            (r.piNumber && String(r.piNumber).toLowerCase().trim() === cleanH);
+
+        const targetPage = computePageForMatch(sortedRecords, matcher, pageSize);
+        if (targetPage !== null) {
+            if (currentPage !== targetPage) setCurrentPage(targetPage);
+        } else if (searchQuery) {
+            setSearchQuery('');
+        }
+        return watchAndScrollToHighlight(rowRefs, highlightId);
+    }, [highlightId, sortedRecords, pageSize]);
 
     const handleToggleCardExpand = useCallback((id) => {
         setExpandedCardId(prev => (prev === id ? null : id));

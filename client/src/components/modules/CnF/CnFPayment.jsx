@@ -12,6 +12,7 @@ import TableScrollNav from '../../shared/TableScrollNav';
 import axios from '../../../utils/api';
 import { queryClient } from '../../../utils/queryClient';
 import { getSocket } from '../../../utils/socket';
+import { watchAndScrollToHighlight } from '../../../utils/notifNavigation';
 
 const toYYYYMMDD = (dateVal) => {
     if (!dateVal) return '';
@@ -187,10 +188,10 @@ const CnFPayment = ({ currentUser: propCurrentUser, addNotification, highlightId
         if (!highlightId) return;
 
         const cleanH = String(highlightId).toLowerCase().trim();
-        const targetItem = payments.find(p => 
-            (p.cnfName && (String(p.cnfName).toLowerCase().trim() === cleanH || cleanH.includes(String(p.cnfName).toLowerCase().trim()) || String(p.cnfName).toLowerCase().trim().includes(cleanH))) ||
+        const targetItem = payments.find(p =>
+            String(p._id) === cleanH ||
             (p.reference && (String(p.reference).toLowerCase().trim() === cleanH || cleanH.includes(String(p.reference).toLowerCase().trim()))) ||
-            String(p._id) === cleanH
+            (p.cnfName && (String(p.cnfName).toLowerCase().trim() === cleanH || cleanH.includes(String(p.cnfName).toLowerCase().trim()) || String(p.cnfName).toLowerCase().trim().includes(cleanH)))
         );
 
         if (targetItem) {
@@ -202,31 +203,10 @@ const CnFPayment = ({ currentUser: propCurrentUser, addNotification, highlightId
             setIsRequestedOnly(false);
         }
 
-        const scrollToRow = () => {
-            if (!highlightId) return false;
-            const target = String(highlightId).trim().toLowerCase();
-            const keys = Object.keys(rowRefs.current);
-            const matchedKey = keys.find(k => {
-                const cleanK = k.trim().toLowerCase();
-                return cleanK === target || cleanK.includes(target) || target.includes(cleanK);
-            });
-            const el = matchedKey ? rowRefs.current[matchedKey] : rowRefs.current[highlightId];
-            if (el) {
-                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                return true;
-            }
-            return false;
-        };
+        setSearchQuery('');
+        setFilters(initialFilterState);
 
-        const t1 = setTimeout(() => {
-            if (!scrollToRow()) {
-                const t2 = setTimeout(() => {
-                    if (!scrollToRow()) { setSearchQuery(""); setTimeout(scrollToRow, 300); }
-                }, 700);
-                return () => clearTimeout(t2);
-            }
-        }, 250);
-        return () => clearTimeout(t1);
+        return watchAndScrollToHighlight(rowRefs, highlightId);
     }, [highlightId, payments, isRequestedNotif]);
 
     // Edit States

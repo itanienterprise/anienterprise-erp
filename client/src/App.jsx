@@ -468,7 +468,7 @@ function App() {
     }
   };
 
-  const addNotification = async (title, message, targetRoles = ['admin', 'incharge', 'sales manager', 'head of sales'], targetUsers = [], isSystemic = false, link = '') => {
+  const addNotification = async (title, message, targetRoles = ['admin', 'incharge', 'sales manager', 'head of sales'], targetUsers = [], isSystemic = false, link = '', highlightId = '') => {
     try {
       let resolvedTargetUsers = targetUsers;
       let resolvedLink = link;
@@ -484,6 +484,7 @@ function App() {
         targetUsers: resolvedTargetUsers,
         isSystemic,
         link: resolvedLink,
+        ...(highlightId ? { highlightId: String(highlightId).trim() } : {}),
         readByUsers: [],
         createdBy: currentUser?.username,
         createdByName: currentUser?.name || currentUser?.username
@@ -975,6 +976,8 @@ function App() {
 
   const [notifHighlightId, setNotifHighlightId] = useState(null);
   const [notifIsRequested, setNotifIsRequested] = useState(false);
+  const notifSetTimerRef = useRef(null);
+  const notifClearTimerRef = useRef(null);
 
   const handleNavigate = (view, highlightId, isRequested) => {
     let hlId = highlightId;
@@ -984,19 +987,34 @@ function App() {
       isReq = highlightId.isRequested !== undefined ? highlightId.isRequested : isReq;
     }
     if (view) {
+      if (notifSetTimerRef.current) {
+        clearTimeout(notifSetTimerRef.current);
+        notifSetTimerRef.current = null;
+      }
+      if (notifClearTimerRef.current) {
+        clearTimeout(notifClearTimerRef.current);
+        notifClearTimerRef.current = null;
+      }
+
       handleViewChange(view);
       setShowNotifications(false);
+
       if (hlId || isReq) {
         setNotifHighlightId(null);
-        setNotifIsRequested(!!isReq);
-        setTimeout(() => {
-          setNotifHighlightId(hlId);
+        setNotifIsRequested(false);
+        notifSetTimerRef.current = setTimeout(() => {
+          setNotifHighlightId(hlId ? String(hlId).trim() : null);
           setNotifIsRequested(!!isReq);
-        }, 50);
-        setTimeout(() => {
+          notifSetTimerRef.current = null;
+        }, 60);
+        notifClearTimerRef.current = setTimeout(() => {
           setNotifHighlightId(null);
           setNotifIsRequested(false);
-        }, 8000);
+          notifClearTimerRef.current = null;
+        }, 12000);
+      } else {
+        setNotifHighlightId(null);
+        setNotifIsRequested(false);
       }
     }
   };
@@ -3303,6 +3321,8 @@ function App() {
       case 'lc-purchase-section':
         return (
           <LCPurchaseManagement
+            highlightId={notifHighlightId}
+            isRequestedNotif={notifIsRequested}
             currentUser={currentUser}
             addNotification={addNotification}
             refreshPendingIndicators={fetchPendingEntries}
@@ -3311,6 +3331,8 @@ function App() {
       case 'deal-receive-section':
         return (
           <DealReceiveManagement
+            highlightId={notifHighlightId}
+            isRequestedNotif={notifIsRequested}
             currentUser={currentUser}
             addNotification={addNotification}
             refreshPendingIndicators={fetchPendingEntries}
@@ -3535,7 +3557,7 @@ function App() {
         return <BackupRestore addNotification={addNotification} />;
       }
       case 'token-section': {
-        return <Token currentUser={currentUser} addNotification={addNotification} isRequestedNotif={notifIsRequested} />;
+        return <Token currentUser={currentUser} addNotification={addNotification} highlightId={notifHighlightId} isRequestedNotif={notifIsRequested} />;
       }
       case 'log-section': {
         const isAdminUser = currentUser?.username === 'admin';

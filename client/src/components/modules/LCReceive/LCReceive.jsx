@@ -14,6 +14,7 @@ import { generateLCReceiveReportExcel } from '../../../utils/excelGenerator';
 import ReportFormatModal from '../../shared/ReportFormatModal';
 import PaginationBar from '../../shared/PaginationBar';
 import { getSocket } from '../../../utils/socket';
+import { watchAndScrollToHighlight, computePageForMatch } from '../../../utils/notifNavigation';
 import './LCReceive.css';
 
 const formatRequestedBy = (requestedBy, requestedByUsername, employeesMap = {}) => {
@@ -895,35 +896,6 @@ function LCReceive({
         } else {
             setIsRequestedOnly(false);
         }
-
-        const scrollToRow = () => {
-            if (!activeHighlightId) return false;
-            const targetStr = String(activeHighlightId).trim().toLowerCase();
-            const targetDigitsStr = targetStr.replace(/\D/g, '');
-            const keys = Object.keys(rowRefs.current);
-            const matchedKey = keys.find(k => {
-                const cleanK = k.trim().toLowerCase();
-                const cleanKDigits = cleanK.replace(/\D/g, '');
-                if (cleanK === targetStr) return true;
-                if (targetDigitsStr && cleanKDigits && cleanKDigits === targetDigitsStr) return true;
-                if (cleanK.length >= 4 && targetStr.length >= 4 && (cleanK.includes(targetStr) || targetStr.includes(cleanK))) return true;
-                return false;
-            });
-            const el = matchedKey ? rowRefs.current[matchedKey] : (rowRefs.current[activeHighlightId] || (targetDigitsStr && rowRefs.current[targetDigitsStr]));
-            if (el) {
-                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                return true;
-            }
-            return false;
-        };
-
-        const timeouts = [50, 150, 350, 700, 1200].map(delay =>
-            setTimeout(() => {
-                scrollToRow();
-            }, delay)
-        );
-
-        return () => timeouts.forEach(clearTimeout);
     }, [activeHighlightId, effectiveLcReceiveRecords, isRequestedNotif]);
 
     const [searchQuery, setSearchQuery] = useState('');
@@ -3580,6 +3552,37 @@ function LCReceive({
         const start = (currentPage - 1) * pageSize;
         return groupedRecordsList.slice(start, start + pageSize);
     }, [groupedRecordsList, currentPage, pageSize]);
+
+    // Jump to exact page & scroll visible highlighted LC receive entry into view
+    useEffect(() => {
+        if (!activeHighlightId) return;
+        const targetPage = computePageForMatch(groupedRecordsList, isHighlighted, pageSize);
+        if (targetPage !== null) {
+            if (currentPage !== targetPage) {
+                setCurrentPage(targetPage);
+            }
+        } else if (setLcFilters && lcFilters) {
+            const hasFilter =
+                (lcFilters.quickRange && lcFilters.quickRange !== 'all') ||
+                lcFilters.startDate || lcFilters.endDate ||
+                lcFilters.lcNo || lcFilters.warehouse || lcFilters.product || lcFilters.brand || lcFilters.port || lcFilters.cnf;
+            if (hasFilter) {
+                setLcFilters(prev => ({
+                    ...prev,
+                    quickRange: 'all',
+                    startDate: '',
+                    endDate: '',
+                    lcNo: '',
+                    warehouse: '',
+                    product: '',
+                    brand: '',
+                    port: '',
+                    cnf: ''
+                }));
+            }
+        }
+        return watchAndScrollToHighlight(rowRefs, activeHighlightId);
+    }, [activeHighlightId, groupedRecordsList, pageSize]);
 
     return (
         <div className="space-y-6">

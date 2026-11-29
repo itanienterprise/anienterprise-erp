@@ -30,6 +30,7 @@ import { isProductMatch } from '../../../utils/lcValueUtils';
 import { decryptData } from '../../../utils/encryption';
 import { formatFirstName } from '../IPManagement/IPManagement';
 import { getSocket } from '../../../utils/socket';
+import { watchAndScrollToHighlight } from '../../../utils/notifNavigation';
 import { useProducts } from '../../../hooks/useQueries';
 import { getBaseServerUrl } from '../../../utils/api';
 
@@ -92,34 +93,7 @@ const MarginReturn = ({ currentUser, addNotification, onDeleteConfirm, refreshKe
         setSearchQuery('');
         setMarginReturnFilters(initialMarginReturnFilterState);
 
-        const scrollToRow = () => {
-            if (!activeHighlightId) return false;
-            const targetStr = String(activeHighlightId).trim().toLowerCase();
-            const targetDigitsStr = targetStr.replace(/\D/g, '');
-            const keys = Object.keys(rowRefs.current);
-            const matchedKey = keys.find(k => {
-                const cleanK = k.trim().toLowerCase();
-                const cleanKDigits = cleanK.replace(/\D/g, '');
-                if (cleanK === targetStr) return true;
-                if (targetDigitsStr && cleanKDigits && cleanKDigits === targetDigitsStr) return true;
-                if (cleanK.length >= 4 && targetStr.length >= 4 && (cleanK.includes(targetStr) || targetStr.includes(cleanK))) return true;
-                return false;
-            });
-            const el = matchedKey ? rowRefs.current[matchedKey] : (rowRefs.current[activeHighlightId] || (targetDigitsStr && rowRefs.current[targetDigitsStr]));
-            if (el) {
-                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                return true;
-            }
-            return false;
-        };
-
-        const timeouts = [50, 150, 350, 700, 1200].map(delay =>
-            setTimeout(() => {
-                scrollToRow();
-            }, delay)
-        );
-
-        return () => timeouts.forEach(clearTimeout);
+        return watchAndScrollToHighlight(rowRefs, activeHighlightId);
     }, [activeHighlightId, marginReturns]);
     const importerFilterRef = useRef(null);
 

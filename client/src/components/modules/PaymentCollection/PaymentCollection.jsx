@@ -14,6 +14,7 @@ import { formatFirstName } from '../IPManagement/IPManagement';
 import { trackUserAction } from '../../../utils/activityTracker';
 import { queryClient } from '../../../utils/queryClient';
 import { getSocket } from '../../../utils/socket';
+import { watchAndScrollToHighlight, computePageForMatch } from '../../../utils/notifNavigation';
 
 const PaymentCollection = ({
     addNotification,
@@ -187,12 +188,18 @@ const PaymentCollection = ({
     const isLongPressRef = useRef(false);
     const rowRefs = useRef({});
 
-    // Scroll to and highlight the row matching highlightId when it arrives
+    // Switch Requested / Edit Requested tab when highlightId arrives
     useEffect(() => {
         if (!highlightId) return;
 
-        // Auto-switch to Requested or Edit Requested filter if the target item requires it
-        const targetItem = payments.find(p => p.receiptNo === highlightId || p.id === highlightId);
+        setShowAddModal(false);
+
+        const cleanH = String(highlightId).toLowerCase().trim();
+        const targetItem = payments.find(p =>
+            (p.receiptNo && String(p.receiptNo).toLowerCase().trim() === cleanH) ||
+            String(p._id) === cleanH ||
+            String(p.id) === cleanH
+        );
         if (targetItem) {
             const isReq = (targetItem.status || '').toLowerCase() === 'requested';
             const isEditReq = (targetItem.isEdited === true || targetItem.isEdited === 'true') && !isReq;
@@ -206,35 +213,11 @@ const PaymentCollection = ({
                 setIsRequestedOnly(false);
                 setIsEditRequestedOnly(false);
             }
+        } else if (isRequestedNotif) {
+            setIsRequestedOnly(true);
+            setIsEditRequestedOnly(false);
         }
-
-        const scrollToRow = () => {
-            if (!highlightId) return false;
-            const target = String(highlightId).trim().toLowerCase();
-            const keys = Object.keys(rowRefs.current);
-            const matchedKey = keys.find(k => k.trim().toLowerCase() === target || k.trim().toLowerCase().includes(target) || target.includes(k.trim().toLowerCase()));
-            const el = matchedKey ? rowRefs.current[matchedKey] : rowRefs.current[highlightId];
-            if (el) {
-                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                return true;
-            }
-            return false;
-        };
-
-        const t1 = setTimeout(() => {
-            if (!scrollToRow()) {
-                const t2 = setTimeout(() => {
-                    if (!scrollToRow()) {
-                        setSearchQuery('');
-                        setTimeout(scrollToRow, 300);
-                    }
-                }, 700);
-                return () => clearTimeout(t2);
-            }
-        }, 250);
-
-        return () => clearTimeout(t1);
-    }, [highlightId, payments]);
+    }, [highlightId, payments, isRequestedNotif]);
 
     const handleLongPressStart = (groupOrKey) => {
         const targetGroup = typeof groupOrKey === 'object' && groupOrKey !== null
@@ -2335,6 +2318,34 @@ const PaymentCollection = ({
         const start = (currentPage - 1) * pageSize;
         return displayedGroups.slice(start, start + pageSize);
     }, [displayedGroups, currentPage, pageSize]);
+
+    // Jump to exact page & scroll visible highlighted entry into view
+    useEffect(() => {
+        if (!highlightId) return;
+        const cleanH = String(highlightId).toLowerCase().trim();
+        const groupMatcher = (g) =>
+            (g.receiptNo && String(g.receiptNo).toLowerCase().trim() === cleanH) ||
+            (g.ids && g.ids.some(id => String(id) === cleanH));
+
+        const targetPage = computePageForMatch(displayedGroups, groupMatcher, pageSize);
+        if (targetPage !== null) {
+            if (currentPage !== targetPage) {
+                setCurrentPage(targetPage);
+            }
+        } else if (payments.some(p =>
+            (p.receiptNo && String(p.receiptNo).toLowerCase().trim() === cleanH) ||
+            String(p._id) === cleanH ||
+            String(p.id) === cleanH
+        )) {
+            if (searchQuery) setSearchQuery('');
+            setFilters(prev => {
+                const isDefault = JSON.stringify(prev) === JSON.stringify(initialFilterState);
+                return isDefault ? prev : { ...initialFilterState, quickRange: 'all' };
+            });
+        }
+
+        return watchAndScrollToHighlight(rowRefs, highlightId);
+    }, [highlightId, displayedGroups, pageSize]);
 
     const selectableGroups = useMemo(() => {
         return displayedGroups.filter(canUserActOnGroup);

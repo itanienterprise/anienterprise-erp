@@ -14,6 +14,7 @@ import { calculateStockData, isLcMatch, safeParse, calculatePktRemainder } from 
 import { formatFirstName } from '../IPManagement/IPManagement';
 import { trackUserAction } from '../../../utils/activityTracker';
 import { getSocket } from '../../../utils/socket';
+import { watchAndScrollToHighlight, computePageForMatch } from '../../../utils/notifNavigation';
 import './SaleManagement.css';
 
 const getSafeString = (val) => {
@@ -293,8 +294,11 @@ const SaleManagement = ({
     useEffect(() => {
         if (!highlightId) return;
 
+        setShowForm(false);
+        if (setShowSalesReport) setShowSalesReport(false);
+
         const cleanH = String(highlightId).toLowerCase().trim();
-        const targetItem = sales.find(s => 
+        const targetItem = sales.find(s =>
             (s.invoiceNo && String(s.invoiceNo).toLowerCase().trim() === cleanH) ||
             String(s._id) === cleanH
         );
@@ -311,30 +315,11 @@ const SaleManagement = ({
                 setIsRequestedOnly(false);
                 setIsEditRequestedOnly(false);
             }
+        } else if (isRequestedNotif) {
+            setIsRequestedOnly(true);
+            setIsEditRequestedOnly(false);
         }
-
-        const scrollToRow = () => {
-            if (!highlightId) return false;
-            const target = String(highlightId).trim().toLowerCase();
-            const keys = Object.keys(rowRefs.current);
-            const matchedKey = keys.find(k => k.trim().toLowerCase() === target || k.trim().toLowerCase().includes(target) || target.includes(k.trim().toLowerCase()));
-            const el = matchedKey ? rowRefs.current[matchedKey] : rowRefs.current[highlightId];
-            if (el) {
-                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                return true;
-            }
-            return false;
-        };
-        const t1 = setTimeout(() => {
-            if (!scrollToRow()) {
-                const t2 = setTimeout(() => {
-                    if (!scrollToRow()) { setSearchQuery(""); setTimeout(scrollToRow, 300); }
-                }, 700);
-                return () => clearTimeout(t2);
-            }
-        }, 250);
-        return () => clearTimeout(t1);
-    }, [highlightId, sales]);
+    }, [highlightId, sales, isRequestedNotif]);
 
     const [products, setProducts] = useState([]);
     const [warehouses, setWarehouses] = useState([]);
@@ -5067,6 +5052,50 @@ const SaleManagement = ({
         const start = (currentPage - 1) * pageSize;
         return sortedFilteredData.slice(start, start + pageSize);
     }, [sortedFilteredData, currentPage, pageSize]);
+
+    // Jump to the exact page & scroll visible highlighted entry into view
+    useEffect(() => {
+        if (!highlightId) return;
+        const cleanH = String(highlightId).toLowerCase().trim();
+        const matcher = (s) =>
+            String(s._id) === cleanH ||
+            (s.invoiceNo && String(s.invoiceNo).toLowerCase().trim() === cleanH);
+
+        const targetPage = computePageForMatch(sortedFilteredData, matcher, pageSize);
+        if (targetPage !== null) {
+            if (currentPage !== targetPage) {
+                setCurrentPage(targetPage);
+            }
+        } else if (sales.some(matcher)) {
+            // Item exists in full dataset but is hidden by search/date/column filters — clear filters
+            if (searchQuery) setSearchQuery('');
+            if (setSaleFilters && saleFilters) {
+                const hasActiveFilter =
+                    (saleFilters.quickRange && saleFilters.quickRange !== 'all') ||
+                    saleFilters.startDate || saleFilters.endDate ||
+                    saleFilters.companyName || saleFilters.invoiceNo ||
+                    saleFilters.port || saleFilters.productName ||
+                    saleFilters.brand || saleFilters.indCnf || saleFilters.bdCnf;
+                if (hasActiveFilter) {
+                    setSaleFilters(prev => ({
+                        ...prev,
+                        quickRange: 'all',
+                        startDate: '',
+                        endDate: '',
+                        companyName: '',
+                        invoiceNo: '',
+                        port: '',
+                        productName: '',
+                        brand: '',
+                        indCnf: '',
+                        bdCnf: ''
+                    }));
+                }
+            }
+        }
+
+        return watchAndScrollToHighlight(rowRefs, highlightId);
+    }, [highlightId, sortedFilteredData, pageSize]);
 
     return (
         <div className="sale-management-container">

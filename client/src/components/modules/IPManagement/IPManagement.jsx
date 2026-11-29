@@ -15,6 +15,7 @@ import { generateIPManagementReportExcel } from '../../../utils/excelGenerator';
 import ReportFormatModal from '../../shared/ReportFormatModal';
 import PaginationBar from '../../shared/PaginationBar';
 import { getSocket } from '../../../utils/socket';
+import { watchAndScrollToHighlight, computePageForMatch } from '../../../utils/notifNavigation';
 
 import IPDetailsModal, { PDFViewerModal } from './IPDetailsModal';
 const ViewIPLCsModal = IPDetailsModal;
@@ -92,27 +93,7 @@ function IPManagement({
     const rowRefs = useRef({});
     useEffect(() => {
         if (!highlightId) return;
-        const scrollToRow = () => {
-            if (!highlightId) return false;
-            const target = String(highlightId).trim().toLowerCase();
-            const keys = Object.keys(rowRefs.current);
-            const matchedKey = keys.find(k => k.trim().toLowerCase() === target || k.trim().toLowerCase().includes(target) || target.includes(k.trim().toLowerCase()));
-            const el = matchedKey ? rowRefs.current[matchedKey] : rowRefs.current[highlightId];
-            if (el) {
-                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                return true;
-            }
-            return false;
-        };
-        const t1 = setTimeout(() => {
-            if (!scrollToRow()) {
-                const t2 = setTimeout(() => {
-                    if (!scrollToRow()) { setSearchTerm(""); setTimeout(scrollToRow, 300); }
-                }, 700);
-                return () => clearTimeout(t2);
-            }
-        }, 250);
-        return () => clearTimeout(t1);
+        setShowIpForm(false);
     }, [highlightId]);
 
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -1655,6 +1636,22 @@ function IPManagement({
         const startIndex = (currentPage - 1) * pageSize;
         return sortedIpRecords.slice(startIndex, startIndex + pageSize);
     }, [sortedIpRecords, currentPage, pageSize]);
+
+    useEffect(() => {
+        if (!highlightId) return;
+        const cleanH = String(highlightId).toLowerCase().trim();
+        const matcher = (r) =>
+            String(r._id) === cleanH ||
+            (r.ipNumber && String(r.ipNumber).toLowerCase().trim() === cleanH);
+
+        const targetPage = computePageForMatch(sortedIpRecords, matcher, pageSize);
+        if (targetPage !== null) {
+            if (currentPage !== targetPage) setCurrentPage(targetPage);
+        } else if (ipRecords.some(matcher)) {
+            if (searchQuery) setSearchQuery('');
+        }
+        return watchAndScrollToHighlight(rowRefs, highlightId);
+    }, [highlightId, sortedIpRecords, pageSize]);
 
     const generatePDFReport = () => {
         const totals = {

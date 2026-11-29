@@ -2,6 +2,7 @@ import React, { useRef, useState, useEffect, useMemo } from 'react';
 import axios from '../../../utils/api';
 import { queryClient } from '../../../utils/queryClient';
 import { getSocket } from '../../../utils/socket';
+import { watchAndScrollToHighlight, computePageForMatch } from '../../../utils/notifNavigation';
 import {
     SearchIcon, PlusIcon, EditIcon, TrashIcon, CheckIcon, XIcon,
     FileTextIcon, DollarSignIcon, ChevronDownIcon, BarChartIcon, FunnelIcon
@@ -32,7 +33,12 @@ const PurchaseReceiveManagement = ({ currentUser, addNotification, fetchStockRec
     useEffect(() => {
         if (!highlightId) return;
 
-        const targetItem = purchaseReceives.find(p => p.purchaseReceiveNo === highlightId || p.purchaseNo === highlightId || p._id === highlightId);
+        const cleanH = String(highlightId).toLowerCase().trim();
+        const targetItem = purchaseReceives.find(p =>
+            (p.purchaseReceiveNo && String(p.purchaseReceiveNo).toLowerCase().trim() === cleanH) ||
+            (p.purchaseNo && String(p.purchaseNo).toLowerCase().trim() === cleanH) ||
+            String(p._id) === cleanH
+        );
         if (targetItem) {
             const isReq = (targetItem.status || '').toLowerCase() === 'requested';
             setIsRequestedOnly(isReq);
@@ -41,29 +47,7 @@ const PurchaseReceiveManagement = ({ currentUser, addNotification, fetchStockRec
         } else {
             setIsRequestedOnly(false);
         }
-
-        const scrollToRow = () => {
-            if (!highlightId) return false;
-            const target = String(highlightId).trim().toLowerCase();
-            const keys = Object.keys(rowRefs.current);
-            const matchedKey = keys.find(k => k.trim().toLowerCase() === target || k.trim().toLowerCase().includes(target) || target.includes(k.trim().toLowerCase()));
-            const el = matchedKey ? rowRefs.current[matchedKey] : rowRefs.current[highlightId];
-            if (el) {
-                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                return true;
-            }
-            return false;
-        };
-        const t1 = setTimeout(() => {
-            if (!scrollToRow()) {
-                const t2 = setTimeout(() => {
-                    if (!scrollToRow()) { setSearchQuery(''); setTimeout(scrollToRow, 300); }
-                }, 700);
-                return () => clearTimeout(t2);
-            }
-        }, 250);
-        return () => clearTimeout(t1);
-    }, [highlightId, purchaseReceives]);
+    }, [highlightId, purchaseReceives, isRequestedNotif]);
 
     const [activeProductDropdown, setActiveProductDropdown] = useState(null);
     const [productSearch, setProductSearch] = useState('');
@@ -758,6 +742,35 @@ const PurchaseReceiveManagement = ({ currentUser, addNotification, fetchStockRec
         const start = (currentPage - 1) * pageSize;
         return filteredPurchaseReceives.slice(start, start + pageSize);
     }, [filteredPurchaseReceives, currentPage, pageSize]);
+
+    useEffect(() => {
+        if (!highlightId) return;
+        const cleanH = String(highlightId).toLowerCase().trim();
+        const matcher = (p) =>
+            String(p._id) === cleanH ||
+            (p.purchaseReceiveNo && String(p.purchaseReceiveNo).toLowerCase().trim() === cleanH) ||
+            (p.purchaseNo && String(p.purchaseNo).toLowerCase().trim() === cleanH);
+
+        const targetPage = computePageForMatch(filteredPurchaseReceives, matcher, pageSize);
+        if (targetPage !== null) {
+            if (currentPage !== targetPage) {
+                setCurrentPage(targetPage);
+            }
+        } else if (purchaseReceives.some(matcher)) {
+            if (searchQuery) setSearchQuery('');
+            setFilters(prev => ({
+                ...prev,
+                quickRange: 'all',
+                startDate: '',
+                endDate: '',
+                customer: '',
+                product: '',
+                warehouse: ''
+            }));
+        }
+
+        return watchAndScrollToHighlight(rowRefs, highlightId);
+    }, [highlightId, filteredPurchaseReceives, pageSize]);
 
     const filteredCustomers = useMemo(() => {
         if (!customerSearch) return customersList;

@@ -5,6 +5,9 @@ import './NotificationMenu.css';
 // Fallback: map notification title keywords → view name
 // Used for older notifications that don't have a stored `link` field.
 const TITLE_TO_VIEW = [
+    // Border Sale MUST come before generic SAL- code match (border sales may also use SAL- prefix)
+    { pattern: /\bborder\s+sale\b/i, view: 'border-sale-section' },
+
     // Document Code Matches (Highest Precision)
     { pattern: /\bRC-[0-9]+/i, view: 'payment-collection-section' },
     { pattern: /\bPTC-[0-9]+/i, view: 'pay-to-customer-section' },
@@ -14,6 +17,7 @@ const TITLE_TO_VIEW = [
     { pattern: /\bPR-REC-?[0-9]+/i, view: 'purchase-receive-sale-section' },
     { pattern: /\bPUR-[0-9]+/i, view: 'purchase-sale-section' },
     { pattern: /\bSAL-[0-9]+/i, view: 'general-sale-section' },
+    { pattern: /\bTKN-?[0-9]+/i, view: 'token-section' },
 
     // Packing List (place BEFORE general sale to prevent 'Invoice No' from matching sale)
     { pattern: /\bpacking(?:\s+list)?\b/i, view: 'packing-list-section' },
@@ -34,6 +38,10 @@ const TITLE_TO_VIEW = [
     // IP Record
     { pattern: /\bip\b/i, view: 'ip-section' },
 
+    // Deal Receive & Purchase Deal (place BEFORE generic purchase/LC)
+    { pattern: /\bdeal\s+receive\b/i, view: 'deal-receive-section' },
+    { pattern: /\bpurchase\s+deal\b/i, view: 'lc-purchase-section' },
+
     // Specific LC submodules (place BEFORE generic LC pattern)
     { pattern: /\b(?:gate\s*pass|lc\s*gp|lc\s*gate\s*pass)\b/i, view: 'lc-gp-section' },
     { pattern: /\b(?:lc\s*expense|lc\s*expenses)\b/i, view: 'lc-expense-section' },
@@ -46,9 +54,6 @@ const TITLE_TO_VIEW = [
 
     // LC Management / Open / Amendment / Dollar Rate / Status / Expiry
     { pattern: /\blc\b/i, view: 'lc-management-section' },
-
-    // Border Sale
-    { pattern: /\bborder\s+sale\b/i, view: 'border-sale-section' },
 
     // Payout to Customer
     { pattern: /\b(?:payout|pay\s+to\s+customer)\b/i, view: 'pay-to-customer-section' },
@@ -71,11 +76,17 @@ const TITLE_TO_VIEW = [
     // Stock Transfer
     { pattern: /\btransfer\b/i, view: 'transfer-section' },
 
+    // Token
+    { pattern: /\btoken\b/i, view: 'token-section' },
+
+    // Damage
+    { pattern: /\bdamage\b/i, view: 'damage-section' },
+
     // Backup & Restore
     { pattern: /\b(?:backup|restore)\b/i, view: 'backup-restore-section' },
 ];
 
-function resolveLink(notif) {
+export function resolveLink(notif) {
     if (notif.link) return notif.link;
     if (typeof notif.targetUsers === 'string' && notif.targetUsers.endsWith('-section')) return notif.targetUsers;
 
@@ -94,42 +105,70 @@ function resolveLink(notif) {
     return null;
 }
 
-function extractHighlightId(notif) {
-    if (notif.highlightId) return notif.highlightId;
+const STOP_TOKENS = new Set([
+    'no', 'none', 'na', 'n/a', 'null', 'undefined', 'invoice', 'entry', 'record',
+    'the', 'for', 'from', 'was', 'has', 'have', 'been', 'is', 'by', 'of', 'to', 'in', 'on', 'at', 'a', 'an', 'new'
+]);
 
-    let text = '';
-    if (typeof notif.message === 'string') text += notif.message + ' ';
-    else if (notif.message && typeof notif.message === 'object') text += (notif.message.message || '') + ' ';
+export function extractHighlightId(notif) {
+    if (notif.highlightId) return String(notif.highlightId).trim();
+    if (notif.entryId) return String(notif.entryId).trim();
 
-    if (typeof notif.title === 'string') text += notif.title;
-    else if (notif.title && typeof notif.title === 'object') text += (notif.title.title || notif.title.message || '');
+    let rawText = '';
+    if (typeof notif.message === 'string') rawText += notif.message + ' ';
+    else if (notif.message && typeof notif.message === 'object') rawText += (notif.message.message || '') + ' ';
 
-    if (!text.trim()) return null;
+    if (typeof notif.title === 'string') rawText += notif.title;
+    else if (notif.title && typeof notif.title === 'object') rawText += (notif.title.title || notif.title.message || '');
 
-    // 1. Prefix match: e.g. "LC No: 087326010476", "PI No: PI-0012", "Invoice No: PL-001", "LC (No: 087326010476)", "LC #087326010476"
-    const prefixMatch = text.match(/(?:PI|LC|IP|Invoice|Order|Receipt|Payout|Payment|Purchase|Sale|PL|Gate\s*Pass|GP)?\s*(?:\(?\s*(?:No|Number|#)\s*[:#]?|[:#])\s*([A-Za-z0-9\-_\/.]+)/i);
-    if (prefixMatch && prefixMatch[1] && prefixMatch[1].length >= 2) {
-        return prefixMatch[1].trim();
-    }
+    if (!rawText.trim()) return null;
 
-    // 2. Standard code formats: e.g. RC-0117, SAL-0042, PUR-0015, PTC-0023, PL-005, PI-0012
-    const codeMatch = text.match(/\b([A-Za-z]{2,4}\-?[0-9]{2,})\b/);
+    // Strip leading date/time prefixes like "29/11/2026 | 06:10 PM |" and standalone timestamps/dates
+    // so colons in times ("06:10") NEVER falsely match as entry IDs.
+    const text = rawText
+        .replace(/^\s*\d{1,4}[\/\-]\d{1,2}[\/\-]\d{1,4}\s*\|\s*\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?\s*\|\s*/i, '')
+        .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?\b/gi, ' ')
+        .replace(/\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}\b/g, ' ')
+        .replace(/\b\d{4}-\d{2}-\d{2}\b/g, ' ');
+
+    // 1. Standard hyphenated document codes (highest precision):
+    //    e.g. PR-REC-0012, RC-0117, SAL-0042, PUR-0015, PTC-0023, PL-005, PI-0012, ORD-0023, TKN-001
+    const codeMatch = text.match(/\b(PR-REC-?[0-9]+|[A-Za-z]{2,4}-[0-9]{2,}[A-Za-z0-9\-]*)\b/i);
     if (codeMatch) {
         return codeMatch[1].trim();
     }
 
-    // 3. Parentheses format: e.g. "(087326010476)", "(No: 087326010476)", "(PI-0012)"
-    const parenMatch = text.match(/\(([^)]+)\)/);
-    if (parenMatch) {
-        const inner = parenMatch[1].trim();
+    // 2. Explicit labeled prefix match (requires an explicit keyword or # before the value):
+    //    e.g. "LC No: 087326010476", "PI No: PI-0012", "Invoice No: PL-001", "LC #087326010476", "IP: 123456"
+    const prefixMatch = text.match(
+        /(?:\b(?:PI|LC|IP|Invoice|Order|Receipt|Payout|Payment|Purchase|Sale|PL|Gate\s*Pass|GP|Token|Deal|Ref|Reference)\s*(?:\(?\s*(?:No\.?|Number|#))?\s*[:#]\s*|\b(?:No\.?|Number)\s*[:#]\s*|#\s*)([A-Za-z0-9][A-Za-z0-9\-_\/.]*)/i
+    );
+    if (prefixMatch && prefixMatch[1]) {
+        const val = prefixMatch[1].replace(/[.,;)]+$/, '').trim();
+        if (val.length >= 2 && !STOP_TOKENS.has(val.toLowerCase())) {
+            return val;
+        }
+    }
+
+    // 3. Parentheses format: inspect ALL parenthesized segments, e.g. "(087326010476)", "(No: 087326010476)", "(PI-0012)"
+    //    Skip currency-only "(৳500)", quantity-only "(25 bags)", and "(No Invoice)" placeholders.
+    const parenMatches = [...text.matchAll(/\(([^)]+)\)/g)];
+    for (const m of parenMatches) {
+        const inner = m[1].trim();
+        if (!inner || /^no\s+invoice$/i.test(inner) || /^৳/.test(inner)) continue;
+        if (/^\d+(?:\.\d+)?\s*(?:bags?|pkt|pkts|kg|mt|pcs|boxes?)$/i.test(inner)) continue;
+
         if (inner.includes(':')) {
             const afterColon = inner.split(':').slice(1).join(':').trim();
-            const firstWord = afterColon.split(/\s+/)[0];
-            if (firstWord && firstWord.length >= 2) return firstWord.trim();
+            const firstWord = afterColon.split(/\s+/)[0]?.replace(/[.,;]+$/, '');
+            if (firstWord && firstWord.length >= 2 && !STOP_TOKENS.has(firstWord.toLowerCase())) {
+                return firstWord.trim();
+            }
         }
         const tokens = inner.split(/\s+/);
-        for (const t of tokens) {
-            if (/[0-9]/.test(t) && t.length >= 3 && !t.includes('/') && !t.includes(':')) {
+        for (const rawT of tokens) {
+            const t = rawT.replace(/[.,;]+$/, '');
+            if (/[0-9]/.test(t) && t.length >= 3 && !t.includes(':') && !/^৳/.test(t)) {
                 return t.trim();
             }
         }
@@ -138,23 +177,29 @@ function extractHighlightId(notif) {
         }
     }
 
-    // 4. Long numeric LC number e.g. 087326010476 or 073926010078
+    // 4. Long numeric LC/IP number e.g. 087326010476 or 073926010078
     const numMatch = text.match(/\b([0-9]{6,})\b/);
     if (numMatch) {
         return numMatch[1].trim();
     }
 
-    // 5. Party / Agent / Customer Name: e.g. "for PANNA (৳500) approved", "from ALIF TRADERS was created", "for PANNA. Pending"
-    const forMatch = text.match(/(?:for|from)\s+([A-Za-z0-9\s\-_\/.]+?)(?:\s*\(|\s+(?:was|has|is|been|submitted|created|updated|added|rejected|approved|\.))/i);
+    // 5. Compact alphanumeric codes without hyphen e.g. ORD0012, SAL0042
+    const compactCodeMatch = text.match(/\b([A-Za-z]{2,4}[0-9]{3,})\b/);
+    if (compactCodeMatch) {
+        return compactCodeMatch[1].trim();
+    }
+
+    // 6. Party / Agent / Customer Name: e.g. "for PANNA (৳500) approved", "from ALIF TRADERS was created", "for PANNA. Pending"
+    const forMatch = text.match(/(?:for|from)\s+([A-Za-z0-9\s\-_\/]+?)(?:\s*\(|\s+(?:was|has|is|been|submitted|created|updated|added|rejected|approved)\b|\s*\.|$)/i);
     if (forMatch) {
         const val = forMatch[1].trim();
-        if (val.length >= 2 && !val.toLowerCase().startsWith('a ')) {
+        if (val.length >= 2 && !val.toLowerCase().startsWith('a ') && !STOP_TOKENS.has(val.toLowerCase())) {
             return val;
         }
     }
 
-    // 6. Currency Amount figure e.g. ৳35,193.99 or ৳50,000
-    const amountMatch = text.match(/৳\s*([0-9,]+(?:\.[0-9]+)?)/);
+    // 7. Currency Amount figure e.g. ৳35,193.99 or ৳50,000
+    const amountMatch = rawText.match(/৳\s*([0-9,]+(?:\.[0-9]+)?)/);
     if (amountMatch) {
         return amountMatch[1].trim();
     }

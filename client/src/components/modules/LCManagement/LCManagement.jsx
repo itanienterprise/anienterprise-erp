@@ -20,6 +20,7 @@ import { hasPermission } from '../../../utils/permissionHelper';
 import { getCogNetBillBdt, isProductMatch, getLcMilestoneFinances } from '../../../utils/lcValueUtils';
 import { formatFirstName } from '../IPManagement/IPManagement';
 import { getSocket } from '../../../utils/socket';
+import { watchAndScrollToHighlight, computePageForMatch } from '../../../utils/notifNavigation';
 import './LCManagement.css';
 
 const gridColsClassMap = {
@@ -5995,35 +5996,6 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
         } else {
             setIsRequestedOnly(false);
         }
-
-        const scrollToRow = () => {
-            if (!activeHighlightId) return false;
-            const target = String(activeHighlightId).trim().toLowerCase();
-            const targetDigits = target.replace(/\D/g, '');
-            const keys = Object.keys(rowRefs.current);
-            const matchedKey = keys.find(k => {
-                const cleanK = k.trim().toLowerCase();
-                const cleanKDigits = cleanK.replace(/\D/g, '');
-                if (cleanK === target) return true;
-                if (targetDigits && cleanKDigits && cleanKDigits === targetDigits) return true;
-                if (cleanK.length >= 4 && target.length >= 4 && (cleanK.includes(target) || target.includes(cleanK))) return true;
-                return false;
-            });
-            const el = matchedKey ? rowRefs.current[matchedKey] : (rowRefs.current[activeHighlightId] || (targetDigits && rowRefs.current[targetDigits]));
-            if (el) {
-                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                return true;
-            }
-            return false;
-        };
-
-        const timeouts = [50, 150, 350, 700, 1200].map(delay =>
-            setTimeout(() => {
-                scrollToRow();
-            }, delay)
-        );
-
-        return () => timeouts.forEach(clearTimeout);
     }, [activeHighlightId, lcRecords, isRequestedNotif]);
 
     const [isLoading, setIsLoading] = useState(false);
@@ -9718,6 +9690,16 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
         const start = (currentPage - 1) * pageSize;
         return sortedRecords.slice(start, start + pageSize);
     }, [sortedRecords, currentPage, pageSize]);
+
+    // Jump to exact page & scroll visible highlighted LC entry into view
+    useEffect(() => {
+        if (!activeHighlightId) return;
+        const targetPage = computePageForMatch(sortedRecords, isHighlighted, pageSize);
+        if (targetPage !== null && currentPage !== targetPage) {
+            setCurrentPage(targetPage);
+        }
+        return watchAndScrollToHighlight(rowRefs, activeHighlightId);
+    }, [activeHighlightId, sortedRecords, pageSize]);
 
     const renderSortHeader = (label, key, alignClass = '') => {
         return (

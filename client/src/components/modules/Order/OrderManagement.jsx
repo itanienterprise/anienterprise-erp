@@ -14,6 +14,7 @@ import PaginationBar from '../../shared/PaginationBar';
 import { hasPermission } from '../../../utils/permissionHelper';
 import { formatFirstName } from '../IPManagement/IPManagement';
 import { calculateStockData, isLcMatch, calculatePktRemainder, safeParse } from '../../../utils/stockHelpers';
+import { watchAndScrollToHighlight, computePageForMatch } from '../../../utils/notifNavigation';
 import '../Sale/SaleManagement.css';
 
 const getSafeString = (val) => {
@@ -149,8 +150,10 @@ const OrderManagement = ({
     useEffect(() => {
         if (!highlightId) return;
 
+        setShowForm(false);
+
         const cleanH = String(highlightId).toLowerCase().trim();
-        const targetItem = sales.find(s => 
+        const targetItem = sales.find(s =>
             (s.invoiceNo && String(s.invoiceNo).toLowerCase().trim() === cleanH) ||
             (s.orderNo && String(s.orderNo).toLowerCase().trim() === cleanH) ||
             String(s._id) === cleanH
@@ -172,29 +175,7 @@ const OrderManagement = ({
             setIsRequestedOnly(true);
             setIsEditRequestedOnly(false);
         }
-
-        const scrollToRow = () => {
-            if (!highlightId) return false;
-            const target = String(highlightId).trim().toLowerCase();
-            const keys = Object.keys(rowRefs.current);
-            const matchedKey = keys.find(k => k.trim().toLowerCase() === target || k.trim().toLowerCase().includes(target) || target.includes(k.trim().toLowerCase()));
-            const el = matchedKey ? rowRefs.current[matchedKey] : rowRefs.current[highlightId];
-            if (el) {
-                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                return true;
-            }
-            return false;
-        };
-        const t1 = setTimeout(() => {
-            if (!scrollToRow()) {
-                const t2 = setTimeout(() => {
-                    if (!scrollToRow()) { setSearchQuery(""); setTimeout(scrollToRow, 300); }
-                }, 700);
-                return () => clearTimeout(t2);
-            }
-        }, 250);
-        return () => clearTimeout(t1);
-    }, [highlightId, sales]);
+    }, [highlightId, sales, isRequestedNotif]);
 
 
     // --- Permission Checks ---
@@ -2944,6 +2925,52 @@ const OrderManagement = ({
         const start = (currentPage - 1) * pageSize;
         return getFilteredData.slice(start, start + pageSize);
     }, [getFilteredData, currentPage, pageSize]);
+
+    // Jump to exact page & scroll visible highlighted entry into view
+    useEffect(() => {
+        if (!highlightId) return;
+        const cleanH = String(highlightId).toLowerCase().trim();
+        const matcher = (o) =>
+            String(o._id) === cleanH ||
+            (o.invoiceNo && String(o.invoiceNo).toLowerCase().trim() === cleanH) ||
+            (o.orderNo && String(o.orderNo).toLowerCase().trim() === cleanH);
+
+        const targetPage = computePageForMatch(getFilteredData, matcher, pageSize);
+        if (targetPage !== null) {
+            if (currentPage !== targetPage) {
+                setCurrentPage(targetPage);
+            }
+        } else if (sales.some(matcher)) {
+            if (searchQuery) setSearchQuery('');
+            setSaleFilters(prev => {
+                const statusArr = Array.isArray(prev.status) ? prev.status : [prev.status];
+                const hasActive =
+                    !statusArr.includes('all') ||
+                    (prev.quickRange && prev.quickRange !== 'all') ||
+                    prev.startDate || prev.endDate ||
+                    prev.companyName || prev.invoiceNo ||
+                    prev.port || prev.productName ||
+                    prev.brand || prev.indCnf || prev.bdCnf;
+                if (!hasActive) return prev;
+                return {
+                    ...prev,
+                    status: ['all'],
+                    quickRange: 'all',
+                    startDate: '',
+                    endDate: '',
+                    companyName: '',
+                    invoiceNo: '',
+                    port: '',
+                    productName: '',
+                    brand: '',
+                    indCnf: '',
+                    bdCnf: ''
+                };
+            });
+        }
+
+        return watchAndScrollToHighlight(rowRefs, highlightId);
+    }, [highlightId, getFilteredData, pageSize]);
 
     // Counters for Toggle Pills
     const requestedCount = useMemo(() => {
