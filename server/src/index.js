@@ -12141,7 +12141,43 @@ apiRouter.get('/api/attendance/logs', verifyPermission('attendance', 'view'), as
 
     if (status) query.status = status;
 
-    const logs = await AttendanceLog.find(query).sort({ date: -1, employeeName: 1 }).limit(Number(limit));
+    const logs = await AttendanceLog.find(query).sort({ date: -1, employeeName: 1 }).limit(Number(limit)).lean();
+
+    // Enrich each log with totalPunches count from AttendancePunch (read-only)
+    if (logs.length > 0) {
+      const empIds = [...new Set(logs.map(l => l.employeeId).filter(Boolean).map(id => String(id)))];
+      const dates = logs.map(l => l.date).filter(Boolean).sort();
+      const minDate = dates[0];
+      const maxDate = dates[dates.length - 1];
+
+      if (empIds.length > 0 && minDate && maxDate) {
+        // Widen range by 1 day on each side to safely cover Asia/Dhaka (+06:00) UTC boundaries
+        const rangeStart = new Date(`${minDate}T00:00:00.000Z`);
+        rangeStart.setUTCDate(rangeStart.getUTCDate() - 1);
+        const rangeEnd = new Date(`${maxDate}T23:59:59.999Z`);
+        rangeEnd.setUTCDate(rangeEnd.getUTCDate() + 1);
+
+        const punches = await AttendancePunch.find({
+          employeeId: { $in: empIds },
+          punchTime: { $gte: rangeStart, $lte: rangeEnd }
+        }).select('employeeId punchTime').lean();
+
+        const dhakaDateFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' });
+        const punchCountMap = new Map();
+        for (const p of punches) {
+          if (!p.employeeId || !p.punchTime) continue;
+          const dStr = dhakaDateFmt.format(new Date(p.punchTime));
+          const key = `${String(p.employeeId)}_${dStr}`;
+          punchCountMap.set(key, (punchCountMap.get(key) || 0) + 1);
+        }
+
+        for (const l of logs) {
+          const key = `${String(l.employeeId)}_${l.date}`;
+          l.totalPunches = punchCountMap.get(key) || 0;
+        }
+      }
+    }
+
     res.json(logs);
   } catch (err) { res.status(500).json({ message: err.message }); }
 });

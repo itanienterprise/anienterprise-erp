@@ -1296,6 +1296,27 @@ select.att-form-input {
     white-space: nowrap;
   }
 
+  /* Attendance Logs mobile override: wrap 5 action buttons cleanly into 2 centered rows with full labels */
+  .att-logs-btn-row {
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+    justify-content: center;
+  }
+  .att-logs-btn-row > div {
+    flex: 0 1 auto !important;
+  }
+  .att-logs-btn-row .att-btn {
+    flex: 0 1 auto !important;
+    padding: 0 13px !important;
+    height: 36px;
+    font-size: 0.78rem !important;
+    gap: 6px !important;
+  }
+  .att-logs-btn-row .att-btn span {
+    overflow: visible;
+    text-overflow: clip;
+  }
+
   /* Device Integration Hub Mobile Styles */
   .att-device-card {
     padding: 16px 14px;
@@ -1839,6 +1860,14 @@ select.att-form-input {
   .att-lan-btn-row .att-btn svg {
     width: 13px;
     height: 13px;
+  }
+  .att-logs-btn-row {
+    gap: 6px !important;
+  }
+  .att-logs-btn-row .att-btn {
+    padding: 0 11px !important;
+    font-size: 0.75rem !important;
+    gap: 5px !important;
   }
   .att-unmapped-filter-pill {
     padding: 0 8px;

@@ -5,7 +5,8 @@ import { API_BASE_URL } from '../../../utils/helpers';
 import { hasPermission } from '../../../utils/permissionHelper';
 import { getSocket } from '../../../utils/socket';
 import CustomDatePicker from '../../shared/CustomDatePicker';
-import { ChevronDownIcon, SearchIcon, CheckIcon, EditIcon, TrashIcon, XIcon } from '../../Icons';
+import { ChevronDownIcon, SearchIcon, CheckIcon, EditIcon, TrashIcon, XIcon, FunnelIcon, FileTextIcon } from '../../Icons';
+import { generateAttendanceReportPDF } from '../../../utils/pdfGenerator';
 import './Attendance.css';
 
 // ─── Custom ERP Dropdown Select (Styled like SystemAccess / Token / ERP Standard) ───
@@ -1290,6 +1291,59 @@ const DashboardTab = ({ summary, livePunches, mappings = [], loadingLive, onRefr
 // ═══════════════════════════════════════════════════════════════════════════════
 const LogsTab = ({ logs, loading, logFromDate, setLogFromDate, logToDate, setLogToDate, logStatus, setLogStatus, logEmpId, setLogEmpId, employees, onRefresh, onProcess, processing, canEdit, canProcess, canViewAll, onEdit }) => {
   const [mobileView, setMobileView] = useState('cards'); // 'cards' | 'table'
+  const [showFilterCard, setShowFilterCard] = useState(false);
+  const filterBtnRef = useRef(null);
+  const filterCardRef = useRef(null);
+
+  useEffect(() => {
+    if (!showFilterCard) return;
+    const handleClickOutside = (e) => {
+      if (
+        filterCardRef.current && !filterCardRef.current.contains(e.target) &&
+        filterBtnRef.current && !filterBtnRef.current.contains(e.target)
+      ) {
+        setShowFilterCard(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [showFilterCard]);
+
+  const activeFilterCount =
+    (logFromDate !== todayStr() || logToDate !== todayStr() ? 1 : 0) +
+    (canViewAll && logEmpId ? 1 : 0) +
+    (logStatus ? 1 : 0);
+
+  const handleResetFilters = () => {
+    setLogFromDate(todayStr());
+    setLogToDate(todayStr());
+    setLogEmpId('');
+    setLogStatus('');
+  };
+
+  const [generatingReport, setGeneratingReport] = useState(false);
+
+  const handleGenerateReport = async () => {
+    if (!logs || logs.length === 0) {
+      alert('No attendance logs available to generate a report.');
+      return;
+    }
+    setGeneratingReport(true);
+    try {
+      const selectedEmp = (employees || []).find(e => String(e._id) === String(logEmpId));
+      const employeeName = selectedEmp
+        ? `${selectedEmp.name || selectedEmp.firstName || selectedEmp.employeeId}${selectedEmp.employeeId ? ` (${selectedEmp.employeeId})` : ''}`
+        : '';
+      await generateAttendanceReportPDF(logs, {
+        fromDate: logFromDate,
+        toDate: logToDate,
+        employeeName,
+        status: logStatus
+      });
+    } finally {
+      setGeneratingReport(false);
+    }
+  };
 
   return (
   <div className="att-panel">
@@ -1297,6 +1351,115 @@ const LogsTab = ({ logs, loading, logFromDate, setLogFromDate, logToDate, setLog
       <h2 className="att-panel-title">{canViewAll ? 'Attendance Logs' : 'My Attendance Logs'}</h2>
       <div className="att-controls">
         <div className="att-logs-btn-row">
+          <div className="relative flex flex-1 md:flex-none">
+            <button
+              ref={filterBtnRef}
+              type="button"
+              className={`att-btn w-full md:w-auto ${showFilterCard || activeFilterCount > 0 ? 'att-btn-primary' : 'att-btn-secondary'}`}
+              onClick={() => setShowFilterCard(prev => !prev)}
+            >
+              <FunnelIcon className="w-4 h-4" />
+              <span>Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
+            </button>
+
+            {showFilterCard && (
+              <>
+                <div
+                  className="fixed inset-0 bg-black/20 backdrop-blur-[2px] z-[2005] md:hidden"
+                  onClick={() => setShowFilterCard(false)}
+                />
+                <div
+                  ref={filterCardRef}
+                  className="fixed inset-x-4 top-24 md:absolute md:top-full md:left-auto md:right-0 md:mt-2 w-auto md:w-[340px] bg-white border border-slate-200 rounded-2xl shadow-[0_20px_50px_rgba(15,23,42,0.16)] z-[2010] p-4 text-left overflow-visible"
+                >
+                  <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100">
+                    <div className="flex items-center gap-2">
+                      <FunnelIcon className="w-4 h-4 text-blue-600" />
+                      <h4 className="font-bold text-slate-900 text-sm m-0">Filter Logs</h4>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleResetFilters}
+                        className="text-[11px] font-bold text-blue-600 hover:text-blue-700 uppercase tracking-wider bg-transparent border-0 cursor-pointer px-1.5 py-0.5"
+                      >
+                        Reset
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowFilterCard(false)}
+                        className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 bg-transparent border-0 cursor-pointer flex items-center justify-center"
+                        aria-label="Close filter"
+                      >
+                        <XIcon className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                        Date Range
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div title="From Date">
+                          <CustomDatePicker
+                            placeholder="From Date"
+                            value={logFromDate}
+                            onChange={e => setLogFromDate(e.target.value)}
+                            compact={true}
+                          />
+                        </div>
+                        <div title="To Date">
+                          <CustomDatePicker
+                            placeholder="To Date"
+                            value={logToDate}
+                            onChange={e => setLogToDate(e.target.value)}
+                            compact={true}
+                            rightAlign={true}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {canViewAll && (
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                          Employee
+                        </label>
+                        <ERPSelect
+                          value={logEmpId}
+                          onChange={e => setLogEmpId(e.target.value)}
+                          placeholder="All Employees"
+                          className="w-full"
+                          options={(employees || []).map(emp => ({
+                            value: emp._id,
+                            label: `${emp.name || emp.firstName || emp.employeeId}${emp.employeeId ? ` (${emp.employeeId})` : ''}`
+                          }))}
+                        />
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                        Status
+                      </label>
+                      <ERPSelect
+                        value={logStatus}
+                        onChange={e => setLogStatus(e.target.value)}
+                        placeholder="All Status"
+                        className="w-full"
+                        options={['PRESENT','ABSENT','LATE','HALF_DAY','LEAVE','WEEKEND'].map(s => ({
+                          value: s,
+                          label: s.replace('_', ' ')
+                        }))}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
           <button
             type="button"
             className={`att-btn ${logFromDate === todayStr() && logToDate === todayStr() ? 'att-btn-primary' : 'att-btn-secondary'}`}
@@ -1318,52 +1481,16 @@ const LogsTab = ({ logs, loading, logFromDate, setLogFromDate, logToDate, setLog
             <IcoRefresh />
             <span>Refresh</span>
           </button>
-        </div>
-        <div className="att-date-group">
-          <div className="att-date-wrap" title="From Date">
-            <CustomDatePicker
-              placeholder="From Date"
-              value={logFromDate}
-              onChange={e => setLogFromDate(e.target.value)}
-              compact={true}
-            />
-          </div>
-          <span className="att-date-sep">to</span>
-          <div className="att-date-wrap" title="To Date">
-            <CustomDatePicker
-              placeholder="To Date"
-              value={logToDate}
-              onChange={e => setLogToDate(e.target.value)}
-              compact={true}
-              rightAlign={true}
-            />
-          </div>
-        </div>
-        {canViewAll && (
-          <div className="att-filter-select-wrap">
-            <ERPSelect
-              value={logEmpId}
-              onChange={e => setLogEmpId(e.target.value)}
-              placeholder="All Employees"
-              style={{ minWidth: 190 }}
-              options={(employees || []).map(emp => ({
-                value: emp._id,
-                label: `${emp.name || emp.firstName || emp.employeeId}${emp.employeeId ? ` (${emp.employeeId})` : ''}`
-              }))}
-            />
-          </div>
-        )}
-        <div className="att-filter-select-wrap">
-          <ERPSelect
-            value={logStatus}
-            onChange={e => setLogStatus(e.target.value)}
-            placeholder="All Status"
-            style={{ minWidth: 140 }}
-            options={['PRESENT','ABSENT','LATE','HALF_DAY','LEAVE','WEEKEND'].map(s => ({
-              value: s,
-              label: s.replace('_', ' ')
-            }))}
-          />
+          <button
+            type="button"
+            className="att-btn att-btn-secondary"
+            onClick={handleGenerateReport}
+            disabled={generatingReport || !logs || logs.length === 0}
+            title="Generate PDF Attendance Report"
+          >
+            <FileTextIcon className="w-4 h-4" />
+            <span>{generatingReport ? 'Generating…' : 'Report'}</span>
+          </button>
         </div>
       </div>
     </div>

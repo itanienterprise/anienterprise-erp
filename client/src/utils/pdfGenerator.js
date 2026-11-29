@@ -16191,6 +16191,354 @@ export const generateBankWithdrawalReportPDF = async (withdrawals = [], meta = {
     }
 };
 
+export const generateAttendanceReportPDF = async (logs = [], meta = {}) => {
+    try {
+        const doc = new jsPDF({
+            orientation: 'portrait',
+            unit: 'mm',
+            format: 'a4'
+        });
+
+        const pageWidth = doc.internal.pageSize.width;   // 210mm
+        const pageHeight = doc.internal.pageSize.height; // 297mm
+        const margin = 10;
+
+        // Load company logo
+        const logoImg = await new Promise((resolve) => {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.onload = () => {
+                const canvas = document.createElement('canvas');
+                canvas.width = img.width;
+                canvas.height = img.height;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(img, 0, 0);
+                resolve(canvas.toDataURL('image/png'));
+            };
+            img.onerror = () => resolve(null);
+            img.src = '/logo.png';
+        });
+
+        if (logoImg) {
+            doc.addImage(logoImg, 'PNG', margin, margin, 16, 16);
+        } else {
+            doc.setFillColor(249, 115, 22);
+            doc.roundedRect(margin, margin, 16, 16, 3, 3, 'F');
+            doc.setTextColor(255, 255, 255);
+            doc.setFontSize(14);
+            doc.setFont('helvetica', 'bold');
+            doc.text("A", margin + 8, margin + 10, { align: 'center' });
+        }
+
+        await preloadFrauncesFont().catch(() => { });
+        const isFrauncesLoaded = ensureFrauncesFont(doc);
+
+        const xPos = margin + 20;
+        const headerYPos = margin + 10;
+
+        doc.setFontSize(22);
+        if (isFrauncesLoaded) {
+            doc.setFont('Fraunces', 'normal');
+        } else {
+            doc.setFont('helvetica', 'bold');
+        }
+
+        doc.setTextColor(210, 210, 210);
+        if (typeof doc.setTextRenderingMode === 'function') doc.setTextRenderingMode(0);
+        doc.text("ANI ENTERPRISE", xPos + 0.3, headerYPos + 0.3);
+
+        doc.setTextColor(249, 115, 22);
+        if (typeof doc.setTextRenderingMode === 'function') doc.setTextRenderingMode(0);
+        doc.text("ANI ENTERPRISE", xPos, headerYPos);
+
+        // Company address (right aligned)
+        doc.setFontSize(8.5);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(0, 0, 0);
+        doc.text([
+            "766, H.M Tower, Level-06",
+            "Borogola, Bogura, Bangladesh",
+            "Tel: +8802588813057",
+            "Email: anienterprise051@gmail.com"
+        ], pageWidth - margin, margin + 2, { align: 'right', lineHeightFactor: 1.15 });
+
+        // Orange divider line
+        let y = margin + 18;
+        doc.setDrawColor(249, 115, 22);
+        doc.setLineWidth(0.6);
+        doc.line(margin, y, pageWidth - margin, y);
+
+        // Title badge
+        y += 2.5;
+        doc.setFillColor(249, 115, 22);
+        const titleText = "ATTENDANCE LOGS REPORT";
+        const titleW = Math.max(76, doc.getTextWidth(titleText) + 18);
+        doc.roundedRect((pageWidth / 2) - (titleW / 2), y, titleW, 7, 2, 2, 'F');
+        doc.setFontSize(10.5);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(255, 255, 255);
+        doc.text(titleText, pageWidth / 2, y + 4.9, { align: 'center' });
+
+        // Determine if multiple distinct employees exist in logs
+        const uniqueEmpKeys = new Set(
+            logs.map(l => String(l.employeeId || l.employeeEmpId || l.employeeName || '')).filter(Boolean)
+        );
+        const hasMultipleEmployees = !meta?.employeeName && uniqueEmpKeys.size > 1;
+
+        let employeeLabel = meta?.employeeName || '';
+        if (!employeeLabel && uniqueEmpKeys.size === 1 && logs.length > 0) {
+            const first = logs[0];
+            employeeLabel = `${first.employeeName || 'Employee'}${first.employeeEmpId ? ` (${first.employeeEmpId})` : ''}`;
+        }
+        if (!employeeLabel) {
+            employeeLabel = 'All Employees';
+        }
+
+        const startStr = meta?.fromDate ? formatDate(meta.fromDate) : 'Start';
+        const endStr = meta?.toDate ? formatDate(meta.toDate) : 'Today';
+        const periodStr = (meta?.fromDate && meta?.toDate && meta.fromDate === meta.toDate)
+            ? startStr
+            : `${startStr} to ${endStr}`;
+        const statusStr = meta?.status ? String(meta.status).replace('_', ' ') : 'All Status';
+        const genDateStr = formatDate(new Date().toISOString().split('T')[0]);
+
+        // Metadata box
+        const infoY = y + 9;
+        const infoBoxWidth = pageWidth - (margin * 2);
+        const infoBoxHeight = 14;
+        doc.setFillColor(248, 250, 252);
+        doc.setDrawColor(226, 232, 240);
+        doc.setLineWidth(0.3);
+        doc.roundedRect(margin, infoY, infoBoxWidth, infoBoxHeight, 2, 2, 'FD');
+
+        const leftLabelX = margin + 4;
+        const leftValX = margin + 26;
+        const rightLabelX = margin + (infoBoxWidth / 2) + 4;
+        const rightValX = margin + (infoBoxWidth / 2) + 28;
+
+        doc.setFontSize(8.5);
+        doc.setFont('helvetica', 'bold');
+        doc.setTextColor(71, 85, 105);
+        doc.text("Employee:", leftLabelX, infoY + 5.2);
+        doc.text("Period:", leftLabelX, infoY + 10.5);
+        doc.text("Status Filter:", rightLabelX, infoY + 5.2);
+        doc.text("Generated:", rightLabelX, infoY + 10.5);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(15, 23, 42);
+        doc.text(String(employeeLabel).slice(0, 38), leftValX, infoY + 5.2);
+        doc.text(periodStr, leftValX, infoY + 10.5);
+        doc.text(statusStr, rightValX, infoY + 5.2);
+        doc.text(genDateStr, rightValX, infoY + 10.5);
+
+        // Helpers for formatting time & totals
+        const fmtTime12 = (d) => {
+            if (!d) return '—';
+            try {
+                return new Date(d).toLocaleTimeString('en-US', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: true,
+                    timeZone: 'Asia/Dhaka'
+                });
+            } catch (_) {
+                return '—';
+            }
+        };
+
+        const resolveTotalPunch = (log) => {
+            if (typeof log.totalPunches === 'number') return log.totalPunches;
+            if (log.firstPunchIn && log.lastPunchOut) {
+                return String(log.firstPunchIn) === String(log.lastPunchOut) ? 1 : 2;
+            }
+            return (log.firstPunchIn || log.lastPunchOut) ? 1 : 0;
+        };
+
+        // Sort chronologically (or preserve order if same date)
+        const sortedLogs = [...logs].sort((a, b) => {
+            const dCmp = String(a.date || '').localeCompare(String(b.date || ''));
+            if (dCmp !== 0) return dCmp;
+            return String(a.employeeName || '').localeCompare(String(b.employeeName || ''));
+        });
+
+        let totalHoursSum = 0;
+        let totalOtSum = 0;
+        let totalPunchesSum = 0;
+        let presentCount = 0;
+        let lateCount = 0;
+        let absentCount = 0;
+
+        const bodyRows = sortedLogs.map((log, idx) => {
+            const hrs = Number(log.totalHours) || 0;
+            const ot = Number(log.overtimeHours) || 0;
+            const punches = resolveTotalPunch(log);
+            totalHoursSum += hrs;
+            totalOtSum += ot;
+            totalPunchesSum += punches;
+
+            if (log.status === 'PRESENT') presentCount++;
+            else if (log.status === 'LATE') lateCount++;
+            else if (log.status === 'ABSENT') absentCount++;
+
+            const hrsText = hrs > 0
+                ? `${Number(hrs.toFixed(2))}h`
+                : (log.status === 'PRESENT' || log.status === 'LATE' ? '0h' : '—');
+            const otText = ot > 0 ? `+${Number(ot.toFixed(2))}h` : '0h';
+            const statusLabel = (log.status || '—').replace('_', ' ')
+                + (log.status === 'LATE' && log.lateMinutes > 0 ? ` (${log.lateMinutes}m)` : '');
+
+            if (hasMultipleEmployees) {
+                const empText = `${log.employeeName || '—'}${log.employeeEmpId ? ` (${log.employeeEmpId})` : ''}`;
+                return [
+                    idx + 1,
+                    formatDate(log.date),
+                    empText,
+                    fmtTime12(log.firstPunchIn),
+                    fmtTime12(log.lastPunchOut),
+                    hrsText,
+                    otText,
+                    statusLabel,
+                    punches
+                ];
+            }
+
+            return [
+                idx + 1,
+                formatDate(log.date),
+                fmtTime12(log.firstPunchIn),
+                fmtTime12(log.lastPunchOut),
+                hrsText,
+                otText,
+                statusLabel,
+                punches
+            ];
+        });
+
+        const tableHead = hasMultipleEmployees
+            ? [['SL', 'Date', 'Employee', 'In Time', 'Out Time', 'Hours', 'OT', 'Status', 'Total Punch']]
+            : [['SL', 'Date', 'In Time', 'Out Time', 'Hours', 'OT', 'Status', 'Total Punch']];
+
+        const summaryRow = hasMultipleEmployees
+            ? ['', 'TOTAL', `${sortedLogs.length} Record(s)`, '', '', `${Number(totalHoursSum.toFixed(2))}h`, `${Number(totalOtSum.toFixed(2))}h`, `P:${presentCount} L:${lateCount} A:${absentCount}`, totalPunchesSum]
+            : ['', 'TOTAL', `${sortedLogs.length} Record(s)`, '', `${Number(totalHoursSum.toFixed(2))}h`, `${Number(totalOtSum.toFixed(2))}h`, `P:${presentCount} L:${lateCount} A:${absentCount}`, totalPunchesSum];
+
+        const colStyles = hasMultipleEmployees
+            ? {
+                0: { halign: 'center', cellWidth: 10 },
+                1: { halign: 'center', cellWidth: 21 },
+                2: { halign: 'left', cellWidth: 42 },
+                3: { halign: 'center', cellWidth: 20 },
+                4: { halign: 'center', cellWidth: 20 },
+                5: { halign: 'center', cellWidth: 16 },
+                6: { halign: 'center', cellWidth: 15 },
+                7: { halign: 'center', cellWidth: 26 },
+                8: { halign: 'center', cellWidth: 20 }
+            }
+            : {
+                0: { halign: 'center', cellWidth: 12 },
+                1: { halign: 'center', cellWidth: 26 },
+                2: { halign: 'center', cellWidth: 26 },
+                3: { halign: 'center', cellWidth: 26 },
+                4: { halign: 'center', cellWidth: 22 },
+                5: { halign: 'center', cellWidth: 20 },
+                6: { halign: 'center', cellWidth: 34 },
+                7: { halign: 'center', cellWidth: 24 }
+            };
+
+        autoTable(doc, {
+            startY: infoY + infoBoxHeight + 4,
+            head: tableHead,
+            body: bodyRows,
+            foot: [summaryRow],
+            margin: { left: margin, right: margin },
+            theme: 'grid',
+            styles: {
+                fontSize: 8.5,
+                cellPadding: 2.6,
+                textColor: [30, 41, 59],
+                lineColor: [226, 232, 240],
+                lineWidth: 0.25,
+                valign: 'middle'
+            },
+            headStyles: {
+                fillColor: [30, 64, 175],
+                textColor: [255, 255, 255],
+                fontStyle: 'bold',
+                halign: 'center',
+                fontSize: 8.5
+            },
+            footStyles: {
+                fillColor: [241, 245, 249],
+                textColor: [15, 23, 42],
+                fontStyle: 'bold',
+                halign: 'center',
+                fontSize: 8.5
+            },
+            alternateRowStyles: {
+                fillColor: [248, 250, 252]
+            },
+            columnStyles: colStyles,
+            didParseCell: (data) => {
+                const statusColIdx = hasMultipleEmployees ? 7 : 6;
+                if (data.section === 'body' && data.column.index === statusColIdx) {
+                    const txt = String(data.cell.raw || '').toUpperCase();
+                    if (txt.startsWith('PRESENT')) {
+                        data.cell.styles.textColor = [22, 163, 74];
+                        data.cell.styles.fontStyle = 'bold';
+                    } else if (txt.startsWith('LATE')) {
+                        data.cell.styles.textColor = [217, 119, 6];
+                        data.cell.styles.fontStyle = 'bold';
+                    } else if (txt.startsWith('ABSENT')) {
+                        data.cell.styles.textColor = [220, 38, 38];
+                        data.cell.styles.fontStyle = 'bold';
+                    } else if (txt.startsWith('LEAVE')) {
+                        data.cell.styles.textColor = [37, 99, 235];
+                        data.cell.styles.fontStyle = 'bold';
+                    }
+                }
+            }
+        });
+
+        // Signatures block
+        let sigY = (doc.lastAutoTable?.finalY || (infoY + 40)) + 22;
+        if (sigY > pageHeight - 20) {
+            doc.addPage();
+            sigY = 30;
+        }
+        const sigWidth = 44;
+        doc.setDrawColor(148, 163, 184);
+        doc.setLineWidth(0.3);
+        doc.line(margin, sigY, margin + sigWidth, sigY);
+        doc.line(pageWidth / 2 - sigWidth / 2, sigY, pageWidth / 2 + sigWidth / 2, sigY);
+        doc.line(pageWidth - margin - sigWidth, sigY, pageWidth - margin, sigY);
+
+        doc.setFontSize(8);
+        doc.setFont('helvetica', 'normal');
+        doc.setTextColor(71, 85, 105);
+        doc.text("PREPARED BY", margin + sigWidth / 2, sigY + 4.2, { align: 'center' });
+        doc.text("VERIFIED BY", pageWidth / 2, sigY + 4.2, { align: 'center' });
+        doc.text("AUTHORIZED SIGNATURE", pageWidth - margin - sigWidth / 2, sigY + 4.2, { align: 'center' });
+
+        // Footer page numbering
+        const pageCount = doc.internal.getNumberOfPages();
+        for (let i = 1; i <= pageCount; i++) {
+            doc.setPage(i);
+            doc.setFont('helvetica', 'normal');
+            doc.setFontSize(7.5);
+            doc.setTextColor(148, 163, 184);
+            doc.text('M/S ANI ENTERPRISE - ATTENDANCE LOGS REPORT', margin, pageHeight - 6);
+            doc.text(`Page ${i} of ${pageCount}`, pageWidth - margin, pageHeight - 6, { align: 'right' });
+        }
+
+        const safeEmp = meta?.employeeName ? `_${sanitizePdfFileName(meta.employeeName)}` : '';
+        const safeDate = meta?.fromDate ? `_${meta.fromDate}` : '';
+        openPdfDocument(doc, `Attendance_Report${safeEmp}${safeDate}`);
+    } catch (err) {
+        console.error("Error generating Attendance Report PDF:", err);
+        alert(`Failed to generate PDF report: ${err.message}`);
+    }
+};
+
 
 
 
