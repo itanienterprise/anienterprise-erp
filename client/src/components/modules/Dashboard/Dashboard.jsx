@@ -363,7 +363,9 @@ const Dashboard = ({
     }
   };
 
-  // ─── Fetch Todos ───────────────────────────────────────────────
+  // ─── Fetch Todos (Private per logged-in user) ──────────────────
+  const todosStorageKey = currentUser?.username ? `dashboard_todos_${currentUser.username}` : null;
+
   const fetchTodos = useCallback(async () => {
     try {
       const res = await axios.get(`${API_BASE_URL}/api/todos`);
@@ -371,13 +373,17 @@ const Dashboard = ({
         setTodos(res.data.todos);
       }
     } catch (err) {
-      // Local storage fallback if server endpoint offline
+      // Local storage fallback scoped to the logged-in user if server endpoint offline
       try {
-        const saved = localStorage.getItem('dashboard_todos');
-        if (saved) setTodos(JSON.parse(saved));
+        if (todosStorageKey) {
+          const saved = localStorage.getItem(todosStorageKey);
+          setTodos(saved ? JSON.parse(saved) : []);
+        } else {
+          setTodos([]);
+        }
       } catch (e) { }
     }
-  }, []);
+  }, [todosStorageKey]);
 
   // ─── Fetch PI Records for LC/PI Comparison ─────────────────────
   const fetchPiRecords = useCallback(async () => {
@@ -505,8 +511,10 @@ const Dashboard = ({
         setTodos(prev => prev.map(t => t._id === tempId ? res.data.todo : t));
       }
     } catch (err) {
-      // Keep optimistic item in localStorage
-      localStorage.setItem('dashboard_todos', JSON.stringify([optimisticTodo, ...todos]));
+      // Keep optimistic item in user-scoped localStorage
+      if (todosStorageKey) {
+        localStorage.setItem(todosStorageKey, JSON.stringify([optimisticTodo, ...todos]));
+      }
     } finally {
       setIsAddingTodo(false);
     }

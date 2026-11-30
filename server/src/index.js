@@ -1806,25 +1806,16 @@ apiRouter.get('/api/dashboard/stats', async (req, res) => {
 });
 
 // ==========================================
-// To-Do List APIs
+// To-Do List APIs (Private per user)
 // ==========================================
 apiRouter.get('/api/todos', async (req, res) => {
   try {
-    const user = req.session?.user;
-    const username = user?.username || '';
-    const isAdmin = await isUserAdmin(user);
+    const username = req.session?.user?.username;
+    if (!username) {
+      return res.status(401).json({ success: false, message: 'Unauthorized' });
+    }
 
-    const filter = isAdmin
-      ? {}
-      : {
-        $or: [
-          { assignedTo: 'All' },
-          { assignedTo: username },
-          { createdBy: username }
-        ]
-      };
-
-    const todos = await Todo.find(filter).sort({ completed: 1, createdAt: -1 }).lean();
+    const todos = await Todo.find({ createdBy: username }).sort({ completed: 1, createdAt: -1 }).lean();
     res.json({ success: true, todos });
   } catch (err) {
     console.error('Error fetching todos:', err);
@@ -1835,7 +1826,12 @@ apiRouter.get('/api/todos', async (req, res) => {
 apiRouter.post('/api/todos', async (req, res) => {
   try {
     const user = req.session?.user;
-    const { title, description, priority, dueDate, category, assignedTo } = req.body;
+    const username = user?.username;
+    if (!username) {
+      return res.status(401).json({ success: false, message: 'Unauthorized' });
+    }
+
+    const { title, description, priority, dueDate, category } = req.body;
 
     if (!title || !title.trim()) {
       return res.status(400).json({ success: false, message: 'Title is required' });
@@ -1847,9 +1843,9 @@ apiRouter.post('/api/todos', async (req, res) => {
       priority: priority || 'normal',
       dueDate: dueDate || null,
       category: category || 'General',
-      assignedTo: assignedTo || 'All',
-      createdBy: user?.username || 'user',
-      createdByName: user?.name || user?.displayName || user?.username || 'Staff'
+      assignedTo: username,
+      createdBy: username,
+      createdByName: user?.name || user?.displayName || username
     });
 
     await newTodo.save();
@@ -1862,12 +1858,24 @@ apiRouter.post('/api/todos', async (req, res) => {
 
 apiRouter.put('/api/todos/:id', async (req, res) => {
   try {
+    const username = req.session?.user?.username;
+    if (!username) {
+      return res.status(401).json({ success: false, message: 'Unauthorized' });
+    }
+
     const { id } = req.params;
     const updateData = { ...req.body };
     delete updateData._id;
     delete updateData.createdAt;
+    delete updateData.createdBy;
+    delete updateData.createdByName;
+    delete updateData.assignedTo;
 
-    const updated = await Todo.findByIdAndUpdate(id, { $set: updateData }, { new: true });
+    const updated = await Todo.findOneAndUpdate(
+      { _id: id, createdBy: username },
+      { $set: updateData },
+      { new: true }
+    );
     if (!updated) {
       return res.status(404).json({ success: false, message: 'Todo not found' });
     }
@@ -1880,8 +1888,16 @@ apiRouter.put('/api/todos/:id', async (req, res) => {
 
 apiRouter.delete('/api/todos/:id', async (req, res) => {
   try {
+    const username = req.session?.user?.username;
+    if (!username) {
+      return res.status(401).json({ success: false, message: 'Unauthorized' });
+    }
+
     const { id } = req.params;
-    await Todo.findByIdAndDelete(id);
+    const deleted = await Todo.findOneAndDelete({ _id: id, createdBy: username });
+    if (!deleted) {
+      return res.status(404).json({ success: false, message: 'Todo not found' });
+    }
     res.json({ success: true, message: 'Todo deleted successfully' });
   } catch (err) {
     console.error('Error deleting todo:', err);

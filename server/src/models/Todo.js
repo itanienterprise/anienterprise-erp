@@ -31,7 +31,7 @@ const todoSchema = new mongoose.Schema({
   },
   assignedTo: {
     type: String,
-    default: 'All', // 'All' or specific username
+    default: '', // Specific owner username
     index: true
   },
   createdBy: {
