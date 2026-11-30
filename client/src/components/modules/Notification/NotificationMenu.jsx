@@ -124,22 +124,15 @@ export function extractHighlightId(notif) {
     if (!rawText.trim()) return null;
 
     // Strip leading date/time prefixes like "29/11/2026 | 06:10 PM |" and standalone timestamps/dates
-    // so colons in times ("06:10") NEVER falsely match as entry IDs.
+    // so colons in times ("06:10") NEVER falsely match as entry IDs, while preserving codes like "GI/AE/26-27/15".
     const text = rawText
         .replace(/^\s*\d{1,4}[\/\-]\d{1,2}[\/\-]\d{1,4}\s*\|\s*\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?\s*\|\s*/i, '')
-        .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?\b/gi, ' ')
-        .replace(/\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}\b/g, ' ')
-        .replace(/\b\d{4}-\d{2}-\d{2}\b/g, ' ');
+        .replace(/(^|\s)\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)?(?=\s|$|[.,|])/gi, ' ')
+        .replace(/(^|\s)\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}(?=\s|$|[.,|])/g, ' ')
+        .replace(/(^|\s)\d{4}-\d{2}-\d{2}(?=\s|$|[.,|])/g, ' ');
 
-    // 1. Standard hyphenated document codes (highest precision):
-    //    e.g. PR-REC-0012, RC-0117, SAL-0042, PUR-0015, PTC-0023, PL-005, PI-0012, ORD-0023, TKN-001
-    const codeMatch = text.match(/\b(PR-REC-?[0-9]+|[A-Za-z]{2,4}-[0-9]{2,}[A-Za-z0-9\-]*)\b/i);
-    if (codeMatch) {
-        return codeMatch[1].trim();
-    }
-
-    // 2. Explicit labeled prefix match (requires an explicit keyword or # before the value):
-    //    e.g. "LC No: 087326010476", "PI No: PI-0012", "Invoice No: PL-001", "LC #087326010476", "IP: 123456"
+    // 1. Explicit labeled prefix match (highest precision — handles "LC No: 087326010916", "PI No: GI/AE/26-27/21B",
+    //    "Invoice No: GI/AE/26-27/15", "IP No: 2026-27-1078146", "LC (No: 087326010975)" BEFORE generic codes like "NO-01"):
     const prefixMatch = text.match(
         /(?:\b(?:PI|LC|IP|Invoice|Order|Receipt|Payout|Payment|Purchase|Sale|PL|Gate\s*Pass|GP|Token|Deal|Ref|Reference)\s*(?:\(?\s*(?:No\.?|Number|#))?\s*[:#]\s*|\b(?:No\.?|Number)\s*[:#]\s*|#\s*)([A-Za-z0-9][A-Za-z0-9\-_\/.]*)/i
     );
@@ -148,6 +141,13 @@ export function extractHighlightId(notif) {
         if (val.length >= 2 && !STOP_TOKENS.has(val.toLowerCase())) {
             return val;
         }
+    }
+
+    // 2. Standard ERP hyphenated document codes (known prefixes only so "NO-01" doesn't hijack):
+    //    e.g. PR-REC-0012, RC-0117, SAL-0042, PUR-0015, PTC-0023, PL-005, PI-0012, ORD-0023, TKN-001, LCP-0023, DR-0022
+    const codeMatch = text.match(/\b((?:PR-REC|SAL|ORD|RC|PTC|PUR|PL|PI|TKN|DEAL|GP|BS|GS|LCP|DR)-?[0-9]{2,}[A-Za-z0-9\-]*)\b/i);
+    if (codeMatch) {
+        return codeMatch[1].trim();
     }
 
     // 3. Parentheses format: inspect ALL parenthesized segments, e.g. "(087326010476)", "(No: 087326010476)", "(PI-0012)"

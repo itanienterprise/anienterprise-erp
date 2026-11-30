@@ -1649,9 +1649,28 @@ function IPManagement({
             if (currentPage !== targetPage) setCurrentPage(targetPage);
         } else if (ipRecords.some(matcher)) {
             if (searchQuery) setSearchQuery('');
+            setFilters(prev => {
+                const statusArr = Array.isArray(prev.status) ? prev.status : [prev.status];
+                const hasActive =
+                    (prev.quickRange && prev.quickRange !== 'all') ||
+                    prev.startDate || prev.endDate ||
+                    prev.port || prev.importer || prev.productName ||
+                    !statusArr.includes('all');
+                if (!hasActive) return prev;
+                return {
+                    ...prev,
+                    quickRange: 'all',
+                    startDate: '',
+                    endDate: '',
+                    port: '',
+                    importer: '',
+                    productName: '',
+                    status: ['all']
+                };
+            });
         }
         return watchAndScrollToHighlight(rowRefs, highlightId);
-    }, [highlightId, sortedIpRecords, pageSize]);
+    }, [highlightId, sortedIpRecords, ipRecords, pageSize]);
 
     const generatePDFReport = () => {
         const totals = {

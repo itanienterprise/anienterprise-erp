@@ -1719,9 +1719,22 @@ useEffect(() => {
         if (currentPage !== targetPage) setCurrentPage(targetPage);
     } else if (records.some(matcher)) {
         if (searchQuery) setSearchQuery('');
+        setPlFilters(prev => {
+            const hasActive =
+                (prev.quickRange && prev.quickRange !== 'all') ||
+                prev.startDate || prev.endDate ||
+                prev.port || prev.productName || prev.importerName || prev.exporterName;
+            if (!hasActive) return prev;
+            return {
+                ...initialPlFilterState,
+                quickRange: 'all',
+                startDate: '',
+                endDate: ''
+            };
+        });
     }
     return watchAndScrollToHighlight(rowRefs, highlightId);
-}, [highlightId, filteredRecords, pageSize]);
+}, [highlightId, filteredRecords, records, pageSize]);
 
 const existingInvoiceNumbers = useMemo(() => {
     const exp = (formData.exporterName || '').trim().toLowerCase();

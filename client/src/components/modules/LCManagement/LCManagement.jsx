@@ -5972,7 +5972,18 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
         setLcReceiveModalRecord(null);
         setShowDeleteConfirm(false);
         setSearchQuery('');
-        setLcFilters(initialLcFilterState);
+        setLcFilters({
+            ...initialLcFilterState,
+            quickRange: 'all',
+            startDate: '',
+            endDate: '',
+            port: '',
+            exporterName: '',
+            importerName: '',
+            productName: '',
+            bankName: '',
+            lcStatus: 'All'
+        });
 
         const cleanH = String(activeHighlightId).toLowerCase().trim();
         const cleanHDigits = cleanH.replace(/\D/g, '');

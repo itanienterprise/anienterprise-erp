@@ -5611,16 +5611,31 @@ function PI({
         const cleanH = String(highlightId).toLowerCase().trim();
         const matcher = (r) =>
             String(r._id) === cleanH ||
-            (r.piNumber && String(r.piNumber).toLowerCase().trim() === cleanH);
+            (r.piNumber && String(r.piNumber).toLowerCase().trim() === cleanH) ||
+            (r.piNumber && String(r.piNumber).toLowerCase().split(/[,&]+/).some(p => p.trim() === cleanH));
 
         const targetPage = computePageForMatch(sortedRecords, matcher, pageSize);
         if (targetPage !== null) {
             if (currentPage !== targetPage) setCurrentPage(targetPage);
-        } else if (searchQuery) {
-            setSearchQuery('');
+        } else if ((records || []).some(matcher)) {
+            if (searchQuery) setSearchQuery('');
+            setPiFilters(prev => {
+                const hasActive =
+                    (prev.quickRange && prev.quickRange !== 'all') ||
+                    prev.startDate || prev.endDate ||
+                    prev.port || prev.exporterName || prev.importerName ||
+                    prev.productName || prev.bankName;
+                if (!hasActive) return prev;
+                return {
+                    ...initialPiFilterState,
+                    quickRange: 'all',
+                    startDate: '',
+                    endDate: ''
+                };
+            });
         }
         return watchAndScrollToHighlight(rowRefs, highlightId);
-    }, [highlightId, sortedRecords, pageSize]);
+    }, [highlightId, sortedRecords, records, pageSize]);
 
     const handleToggleCardExpand = useCallback((id) => {
         setExpandedCardId(prev => (prev === id ? null : id));
