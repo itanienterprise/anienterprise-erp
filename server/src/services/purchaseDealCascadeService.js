@@ -462,8 +462,10 @@ async function cascadeDealReceiveUpdate(dealReceiveId, newDr = {}, oldDr = {}, c
             }
         }
 
-        // Direct fallback: Update Stock directly if invoice matches
-        if (cleanNewInv || cleanOldInv || cleanNewTruck || cleanOldTruck) {
+        // Direct fallback: Update Stock directly ONLY if invoiceNo matches (NEVER by truckNo alone,
+        // since the same truck makes many trips across different LCs, invoices, and brands!)
+        const cleanDrLc = cleanId(newDr._lcNo || newDr.lcNo || newDr._lcInfo?.lcNo || oldDr._lcNo || oldDr.lcNo || '');
+        if (cleanNewInv || cleanOldInv) {
             const stockDocs = await Stock.find({});
             for (const doc of stockDocs) {
                 if (visited.stocks.has(String(doc._id))) continue;
@@ -472,61 +474,69 @@ async function cascadeDealReceiveUpdate(dealReceiveId, newDr = {}, oldDr = {}, c
                 if (!stock) continue;
 
                 const stInvClean = cleanId(stock.invoiceNo);
-                const stTruckClean = cleanId(stock.truckNo);
-                const matchesInv = (cleanNewInv && stInvClean === cleanNewInv) || (cleanOldInv && stInvClean === cleanOldInv);
-                const matchesTruck = (cleanNewTruck && stTruckClean === cleanNewTruck) || (cleanOldTruck && stTruckClean === cleanOldTruck);
+                const stLcClean = cleanId(stock.lcNo);
+                const lcCompatible = !cleanDrLc || !stLcClean || stLcClean === cleanDrLc;
+                const matchesInv = lcCompatible && (
+                    (cleanNewInv && stInvClean && stInvClean === cleanNewInv) ||
+                    (cleanOldInv && stInvClean && stInvClean === cleanOldInv)
+                );
                 let hasMatchingEntry = false;
                 if (Array.isArray(stock.entries)) {
                     hasMatchingEntry = stock.entries.some(e => {
                         const eInv = cleanId(e.invoiceNo);
-                        const eTruck = cleanId(e.truckNo);
-                        return (cleanNewInv && eInv === cleanNewInv) ||
-                               (cleanOldInv && eInv === cleanOldInv) ||
-                               (cleanNewTruck && eTruck === cleanNewTruck) ||
-                               (cleanOldTruck && eTruck === cleanOldTruck);
+                        const eLc = cleanId(e.lcNo || stock.lcNo);
+                        const eLcOk = !cleanDrLc || !eLc || eLc === cleanDrLc;
+                        return eLcOk && (
+                            (cleanNewInv && eInv && eInv === cleanNewInv) ||
+                            (cleanOldInv && eInv && eInv === cleanOldInv)
+                        );
                     });
                 }
-                if (!matchesInv && !matchesTruck && !hasMatchingEntry) continue;
+                if (!matchesInv && !hasMatchingEntry) continue;
 
                 visited.stocks.add(String(doc._id));
                 let stockModified = false;
-                if (invoiceNoVal && stock.invoiceNo !== invoiceNoVal) {
-                    stock.invoiceNo = invoiceNoVal;
-                    stockModified = true;
-                }
-                if (truckNoVal && stock.truckNo !== truckNoVal) {
-                    stock.truckNo = truckNoVal;
-                    stockModified = true;
-                }
-                if (productVal) {
-                    if (stock.productName !== productVal) {
-                        stock.productName = productVal;
+                if (matchesInv) {
+                    if (invoiceNoVal && stock.invoiceNo !== invoiceNoVal) {
+                        stock.invoiceNo = invoiceNoVal;
                         stockModified = true;
                     }
-                    if (stock.product && stock.product !== productVal) {
-                        stock.product = productVal;
+                    if (truckNoVal && stock.truckNo !== truckNoVal) {
+                        stock.truckNo = truckNoVal;
                         stockModified = true;
                     }
-                }
-                if (brandVal && stock.brand !== brandVal) {
-                    stock.brand = brandVal;
-                    stockModified = true;
-                }
-                if (newDr.quantity !== undefined && newDr.quantity !== '' && String(stock.invoiceQty) !== String(newDr.quantity)) {
-                    stock.invoiceQty = String(newDr.quantity);
-                    stockModified = true;
-                }
-                const costingVal = newDr.costingKg !== undefined && newDr.costingKg !== '' ? newDr.costingKg : calculateCostingValues(newDr).costingKg;
-                if (costingVal !== undefined && costingVal !== '' && String(stock.purchasedPrice) !== String(costingVal)) {
-                    stock.purchasedPrice = String(costingVal);
-                    stockModified = true;
+                    if (productVal) {
+                        if (stock.productName !== productVal) {
+                            stock.productName = productVal;
+                            stockModified = true;
+                        }
+                        if (stock.product && stock.product !== productVal) {
+                            stock.product = productVal;
+                            stockModified = true;
+                        }
+                    }
+                    if (brandVal && stock.brand !== brandVal) {
+                        stock.brand = brandVal;
+                        stockModified = true;
+                    }
+                    if (newDr.quantity !== undefined && newDr.quantity !== '' && String(stock.invoiceQty) !== String(newDr.quantity)) {
+                        stock.invoiceQty = String(newDr.quantity);
+                        stockModified = true;
+                    }
+                    const costingVal = newDr.costingKg !== undefined && newDr.costingKg !== '' ? newDr.costingKg : calculateCostingValues(newDr).costingKg;
+                    if (costingVal !== undefined && costingVal !== '' && String(stock.purchasedPrice) !== String(costingVal)) {
+                        stock.purchasedPrice = String(costingVal);
+                        stockModified = true;
+                    }
                 }
 
                 if (Array.isArray(stock.entries)) {
+                    const costingVal = newDr.costingKg !== undefined && newDr.costingKg !== '' ? newDr.costingKg : calculateCostingValues(newDr).costingKg;
                     stock.entries.forEach(entry => {
                         const eInv = cleanId(entry.invoiceNo);
-                        const eTruck = cleanId(entry.truckNo);
-                        if ((cleanNewInv && eInv === cleanNewInv) || (cleanOldInv && eInv === cleanOldInv) || (cleanNewTruck && eTruck === cleanNewTruck) || (cleanOldTruck && eTruck === cleanOldTruck)) {
+                        const eLc = cleanId(entry.lcNo || stock.lcNo);
+                        const eLcOk = !cleanDrLc || !eLc || eLc === cleanDrLc;
+                        if (eLcOk && ((cleanNewInv && eInv && eInv === cleanNewInv) || (cleanOldInv && eInv && eInv === cleanOldInv))) {
                             if (invoiceNoVal) entry.invoiceNo = invoiceNoVal;
                             if (truckNoVal) entry.truckNo = truckNoVal;
                             if (productVal) {
@@ -676,9 +686,10 @@ async function cascadeCostOfGoodsUpdate(cogId, newCog = {}, oldCog = {}, context
                 hasMatchingEntry = stock.entries.some(e => {
                     const eCogId = String(e.matchedCogId || '').trim();
                     const eInv = cleanId(e.invoiceNo);
+                    const eLc = cleanId(e.lcNo || stock.lcNo);
                     return (normCogId && eCogId && eCogId === normCogId) ||
-                           (cleanNewInv && eInv && eInv === cleanNewInv) ||
-                           (cleanOldInv && eInv && eInv === cleanOldInv);
+                           (cleanNewInv && eInv && eInv === cleanNewInv && (!cleanNewLc || !eLc || eLc === cleanNewLc)) ||
+                           (cleanOldInv && eInv && eInv === cleanOldInv && (!cleanOldLc || !eLc || eLc === cleanOldLc));
                 });
             }
 
