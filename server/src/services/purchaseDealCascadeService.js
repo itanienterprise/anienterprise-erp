@@ -7,6 +7,11 @@ const Stock = require('../models/Stock');
 
 const normalize = (str) => (str || '').toString().trim().toLowerCase();
 const cleanId = (str) => (str || '').toString().replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+// Distinguishes an actual vehicle registration plate (e.g. "WB23C4848") from a numeric truck count (e.g. "1", "2")
+const isVehiclePlate = (val) => {
+    const s = (val || '').toString().trim();
+    return s.length >= 4 && !/^\d{1,3}$/.test(s);
+};
 
 const getDecrypted = (doc) => {
     if (!doc) return null;
@@ -610,6 +615,13 @@ async function cascadeDealReceiveUpdate(dealReceiveId, newDr = {}, oldDr = {}, c
                     await syncDealQuantitiesForDeal(dDoc._id, deal.purchaseId);
                 }
             }
+
+            // If this Deal Receive was reassigned from a different Purchase Deal, recalculate the OLD deal's quantities too
+            const oldDealRefId = String(oldDr.dealRefId || '').trim();
+            const oldPIdClean = cleanId(oldDr.purchaseId);
+            if ((oldDealRefId && oldDealRefId !== dealRefId) || (oldPIdClean && oldPIdClean !== pIdClean)) {
+                await syncDealQuantitiesForDeal(oldDealRefId, oldDr.purchaseId);
+            }
         }
     } catch (err) {
         console.error('Error cascading Deal Receive update:', err);
@@ -819,8 +831,11 @@ async function cascadeCostOfGoodsUpdate(cogId, newCog = {}, oldCog = {}, context
                     drModified = true;
                 }
 
-                if (targetTruckNo && dr.truckNo !== targetTruckNo) {
+                if (targetTruckNo && isVehiclePlate(targetTruckNo) && dr.truckNo !== targetTruckNo) {
                     dr.truckNo = targetTruckNo;
+                    if (Array.isArray(dr.truckNumbers)) {
+                        dr.truckNumbers = targetTruckNo.split(',').map(s => s.trim()).filter(Boolean);
+                    }
                     drModified = true;
                 }
 
@@ -1100,7 +1115,7 @@ async function cascadeStockUpdate(stockId, newStock = {}, oldStock = {}, context
                     cog.invoiceNo = targetInvoiceNo;
                     cogModified = true;
                 }
-                if (targetTruckNo && cog.truckNo !== targetTruckNo) {
+                if (targetTruckNo && isVehiclePlate(targetTruckNo) && cog.truckNo !== targetTruckNo) {
                     cog.truckNo = targetTruckNo;
                     cogModified = true;
                 }
@@ -1165,10 +1180,10 @@ async function cascadeStockUpdate(stockId, newStock = {}, oldStock = {}, context
                         dr.invoiceNo = targetInvoiceNo;
                         drModified = true;
                     }
-                    if (targetTruckNo && dr.truckNo !== targetTruckNo) {
+                    if (targetTruckNo && isVehiclePlate(targetTruckNo) && dr.truckNo !== targetTruckNo) {
                         dr.truckNo = targetTruckNo;
                         if (Array.isArray(dr.truckNumbers)) {
-                            dr.truckNumbers = [targetTruckNo];
+                            dr.truckNumbers = targetTruckNo.split(',').map(s => s.trim()).filter(Boolean);
                         }
                         drModified = true;
                     }
@@ -1283,9 +1298,9 @@ async function cascadeStockUpdate(stockId, newStock = {}, oldStock = {}, context
                     dr.invoiceNo = targetInvoiceNo;
                     drModified = true;
                 }
-                if (targetTruckNo && dr.truckNo !== targetTruckNo) {
+                if (targetTruckNo && isVehiclePlate(targetTruckNo) && dr.truckNo !== targetTruckNo) {
                     dr.truckNo = targetTruckNo;
-                    if (Array.isArray(dr.truckNumbers)) dr.truckNumbers = [targetTruckNo];
+                    if (Array.isArray(dr.truckNumbers)) dr.truckNumbers = targetTruckNo.split(',').map(s => s.trim()).filter(Boolean);
                     drModified = true;
                 }
                 if (targetProduct && (dr.product !== targetProduct || dr.productName !== targetProduct)) {

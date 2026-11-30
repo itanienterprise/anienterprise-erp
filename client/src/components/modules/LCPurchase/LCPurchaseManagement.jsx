@@ -436,6 +436,8 @@ const LCPurchaseManagement = ({ currentUser, addNotification, refreshPendingIndi
         }
     };
 
+    const [dealReceivesLoaded, setDealReceivesLoaded] = useState(false);
+
     // Fetch Deal Receives, Cost of Goods, and Stock to display downstream LC Receive info in Purchase Deal Details
     const fetchDealReceives = async () => {
         try {
@@ -447,9 +449,27 @@ const LCPurchaseManagement = ({ currentUser, addNotification, refreshPendingIndi
             setDealReceivesList(Array.isArray(drRes.data) ? drRes.data : []);
             setCostOfGoodsList(Array.isArray(cogRes.data) ? cogRes.data : []);
             setStockList(Array.isArray(stockRes.data) ? stockRes.data : []);
+            setDealReceivesLoaded(true);
         } catch (err) {
             console.error('Error fetching deal receives, COG, and stock:', err);
         }
+    };
+
+    const getLiveReceivedQty = (deal) => {
+        if (!deal) return 0;
+        if (!dealReceivesLoaded) return parseFloat(deal.receivedQty) || 0;
+        const cleanDealPid = (deal.purchaseId || '').replace(/-/g, '').trim().toLowerCase();
+        const matching = (dealReceivesList || []).filter(r => {
+            const rPid = (r.purchaseId || '').replace(/-/g, '').trim().toLowerCase();
+            return (deal._id && r.dealRefId === deal._id) || (cleanDealPid && rPid === cleanDealPid);
+        });
+        if (deal.uom === 'Truck') {
+            return matching.reduce((sum, r) => {
+                const tCount = parseFloat(r.trucks) || (Array.isArray(r.truckNumbers) && r.truckNumbers.length ? r.truckNumbers.length : 1);
+                return sum + tCount;
+            }, 0);
+        }
+        return matching.reduce((sum, r) => sum + (parseFloat(r.quantity) || 0), 0);
     };
 
     useEffect(() => {
@@ -1340,7 +1360,7 @@ const LCPurchaseManagement = ({ currentUser, addNotification, refreshPendingIndi
                                     const isAll = pageSize === 'all' || Number(pageSize) >= ALL_PAGE_SIZE;
                                     const sl = (isAll ? 0 : (currentPage - 1) * (Number(pageSize) || 15)) + idx + 1;
                                     const purchaseQty = parseFloat(item.qty) || 0;
-                                    const receiveQty = parseFloat(item.receivedQty) || 0;
+                                    const receiveQty = getLiveReceivedQty(item);
                                     const remaining = Math.max(0, purchaseQty - receiveQty);
                                     const unitLabel = item.uom === 'Truck' ? 'Trucks' : 'KG';
                                     const dealStatus = getDealStatus(purchaseQty, remaining);
@@ -1459,7 +1479,7 @@ const LCPurchaseManagement = ({ currentUser, addNotification, refreshPendingIndi
                             const isAll = pageSize === 'all' || Number(pageSize) >= ALL_PAGE_SIZE;
                             const sl = (isAll ? 0 : (currentPage - 1) * (Number(pageSize) || 15)) + idx + 1;
                             const purchaseQty = parseFloat(item.qty) || 0;
-                            const receiveQty = parseFloat(item.receivedQty) || 0;
+                            const receiveQty = getLiveReceivedQty(item);
                             const remaining = Math.max(0, purchaseQty - receiveQty);
                             const unitLabel = item.uom === 'Truck' ? 'Trucks' : 'KG';
                             const dealStatus = getDealStatus(purchaseQty, remaining);
@@ -2019,9 +2039,9 @@ const LCPurchaseManagement = ({ currentUser, addNotification, refreshPendingIndi
 
                             const purchaseQty = parseFloat(viewData.qty) || 0;
                             const unitLabel = viewData.uom === 'Truck' ? 'Trucks' : 'KG';
-                            const receiveQty = viewData.receivedQty !== undefined && parseFloat(viewData.receivedQty) > 0
-                                ? parseFloat(viewData.receivedQty)
-                                : (viewData.uom === 'Truck' ? totalTrucksFromEntries : totalReceivedFromEntries);
+                            const receiveQty = dealReceivesLoaded
+                                ? (viewData.uom === 'Truck' ? totalTrucksFromEntries : totalReceivedFromEntries)
+                                : (parseFloat(viewData.receivedQty) || 0);
                             const remaining = Math.max(0, purchaseQty - receiveQty);
                             const dealStatus = getDealStatus(purchaseQty, remaining);
 

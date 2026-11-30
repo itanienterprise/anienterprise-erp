@@ -115,6 +115,42 @@ async function run() {
         }
     }
 
+    // Also fix any October LC 087326010860 TULSI HATA COG/Stock wrongly linked to DR0022
+    for (const cogDoc of cogDocs) {
+        const cog = decryptRecordWithUnwrap(cogDoc.data);
+        if (!cog) continue;
+        if (clean(cog.lcNo) === '087326010860' && clean(cog.dealReceiveId) === 'dr0022') {
+            console.log(`[${APPLY ? 'UNLINK COG' : 'WOULD UNLINK COG'}] ${cogDoc._id} (LC 087326010860 wrongly linked to DR0022) -> TULSI HATA / TFMPL26270403`);
+            if (APPLY) {
+                cog.date = '2026-10-28';
+                cog.invoiceNo = 'TFMPL26270403';
+                cog.truckNo = 'WB59B2399';
+                cog.brand = 'TULSI HATA';
+                cog.costingKg = 44.500172047895006;
+                cog.dealReceiveId = '';
+                cog.dealReceiveRefId = '';
+                cogDoc.data = encryptData(cog);
+                await cogDoc.save();
+            }
+            for (const stDoc of stockDocs) {
+                const st = decryptRecordWithUnwrap(stDoc.data);
+                if (!st) continue;
+                if (String(st.matchedCogId || '') === String(cogDoc._id) || (st.date === '2026-10-29' && clean(st.lcNo) === '087326010860' && Number(st.packet) === 647.5)) {
+                    console.log(`   [${APPLY ? 'RESTORE STOCK' : 'WOULD RESTORE STOCK'}] ${stDoc._id} (2026-10-29, 647.5 pkts) -> TULSI HATA / TFMPL26270403 / WB59B2399`);
+                    if (APPLY) {
+                        st.invoiceNo = 'TFMPL26270403';
+                        st.truckNo = 'WB59B2399';
+                        st.brand = 'TULSI HATA';
+                        st.purchasedPrice = '44.500172047895006';
+                        st.matchedCogId = String(cogDoc._id);
+                        stDoc.data = encryptData(st);
+                        await stDoc.save();
+                    }
+                }
+            }
+        }
+    }
+
     console.log(`\nSummary: ${foundCount} corrupted stock record(s) found. ${APPLY ? `${repairedCount} repaired.` : 'Run with --apply to save changes.'}`);
     await mongoose.disconnect();
 }

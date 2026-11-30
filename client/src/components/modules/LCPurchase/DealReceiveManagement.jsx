@@ -1012,6 +1012,8 @@ const DealReceiveManagement = ({ currentUser, addNotification, refreshPendingInd
                 )
             };
 
+            const prevRecord = editingId ? records.find(r => r._id === editingId) : null;
+
             if (editingId) {
                 await axios.put(`${API_BASE_URL}/api/deal-receives/${editingId}`, payload);
                 if (addNotification) addNotification('Deal Receive updated successfully', 'success');
@@ -1021,6 +1023,13 @@ const DealReceiveManagement = ({ currentUser, addNotification, refreshPendingInd
             }
 
             await syncDealQuantities(formData.dealRefId, formData.purchaseId);
+            if (prevRecord) {
+                const prevPid = (prevRecord.purchaseId || '').replace(/-/g, '').trim().toLowerCase();
+                const newPid = (formData.purchaseId || '').replace(/-/g, '').trim().toLowerCase();
+                if (prevRecord.dealRefId !== formData.dealRefId || (prevPid && prevPid !== newPid)) {
+                    await syncDealQuantities(prevRecord.dealRefId, prevRecord.purchaseId);
+                }
+            }
 
             queryClient.invalidateQueries({ queryKey: ['deal-receives'] });
             queryClient.invalidateQueries({ queryKey: ['dealReceives'] });

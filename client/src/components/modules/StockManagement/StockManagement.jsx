@@ -574,8 +574,16 @@ const StockManagement = ({
             const origLcQty = parseFloat(item.quantity) || 0;
             const origLcPkt = parseFloat(item.packet) || 0;
 
-            const physicalWhQty = itemInHouseQty + whOnlyQty;
-            const physicalWhPkt = itemInHousePkt + whOnlyPkt;
+            // Avoid double-counting when the Stock record ALREADY stores inHouseQuantity/inHousePacket
+            // AND a mirrored Warehouse record exists for the exact same arrival.
+            const maxExpectedInHouseQty = Math.max(0, origLcQty - shortageQty);
+            const isMirroredWhDuplicate =
+                itemInHouseQty > 0 &&
+                whOnlyQty > 0 &&
+                (itemInHouseQty + whOnlyQty) > (maxExpectedInHouseQty + 1);
+
+            const physicalWhQty = isMirroredWhDuplicate ? itemInHouseQty : (itemInHouseQty + whOnlyQty);
+            const physicalWhPkt = isMirroredWhDuplicate ? itemInHousePkt : (itemInHousePkt + whOnlyPkt);
 
             const saleQty = relatedWhRecords.reduce((sum, r) => sum + (parseFloat(r.saleQuantity) || 0), 0);
             const salePkt = relatedWhRecords.reduce((sum, r) => sum + (parseFloat(r.salePacket) || 0), 0);
