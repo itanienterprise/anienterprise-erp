@@ -5119,12 +5119,29 @@ apiRouter.get('/api/sales', async (req, res) => {
   }
 });
 
+// Helper: generate next unique sequential ID based on max existing number (never duplicates after deletes)
+const generateNextSequentialId = async (Model, fieldName, prefix, padLength = 4) => {
+  const docs = await Model.find({}, { data: 1 }).lean();
+  let maxNum = 0;
+  const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`^${escapedPrefix}-?(\\d+)$`, 'i');
+  for (const doc of docs) {
+    const dec = doc.data ? decryptRecordWithUnwrap(doc.data) : doc;
+    const raw = dec && dec[fieldName] ? String(dec[fieldName]).trim() : '';
+    const m = raw.match(re);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  return `${prefix}${String(maxNum + 1).padStart(padLength, '0')}`;
+};
+
 // Purchase APIs
 apiRouter.post('/api/purchases', async (req, res) => {
   try {
     if (!req.body.purchaseNo) {
-      const count = await Purchase.countDocuments();
-      req.body.purchaseNo = `PUR-${String(count + 1).padStart(4, '0')}`;
+      req.body.purchaseNo = await generateNextSequentialId(Purchase, 'purchaseNo', 'PUR-', 4);
     }
     const encryptedData = encryptData(req.body);
     const newPurchase = new Purchase({ data: encryptedData });
@@ -5181,8 +5198,7 @@ apiRouter.get('/api/purchases', async (req, res) => {
 apiRouter.post('/api/purchase-receives', async (req, res) => {
   try {
     if (!req.body.purchaseReceiveNo && !req.body.purchaseNo) {
-      const count = await PurchaseReceive.countDocuments();
-      req.body.purchaseReceiveNo = `PR-REC-${String(count + 1).padStart(4, '0')}`;
+      req.body.purchaseReceiveNo = await generateNextSequentialId(PurchaseReceive, 'purchaseReceiveNo', 'PR-REC-', 4);
     } else if (req.body.purchaseNo && !req.body.purchaseReceiveNo) {
       req.body.purchaseReceiveNo = req.body.purchaseNo;
     }
@@ -5250,8 +5266,7 @@ apiRouter.get('/api/purchase-receives', async (req, res) => {
 apiRouter.post('/api/lc-purchases', async (req, res) => {
   try {
     if (!req.body.purchaseId) {
-      const count = await LCPurchase.countDocuments();
-      req.body.purchaseId = `LCP${String(count + 1).padStart(4, '0')}`;
+      req.body.purchaseId = await generateNextSequentialId(LCPurchase, 'purchaseId', 'LCP', 4);
     }
     const encryptedData = encryptData(req.body);
     const newLCPurchase = new LCPurchase({ data: encryptedData });
@@ -5372,8 +5387,7 @@ apiRouter.get('/api/lc-purchases', async (req, res) => {
 apiRouter.post('/api/deal-receives', async (req, res) => {
   try {
     if (!req.body.receiveId) {
-      const count = await DealReceive.countDocuments();
-      req.body.receiveId = `DR${String(count + 1).padStart(4, '0')}`;
+      req.body.receiveId = await generateNextSequentialId(DealReceive, 'receiveId', 'DR', 4);
     }
     const encryptedData = encryptData(req.body);
     const newDealReceive = new DealReceive({ data: encryptedData });
