@@ -358,9 +358,11 @@ const PLAssessmentWidget = ({
     try {
       if (lcNo) {
         sessionStorage.setItem('pl_preselect_lc', lcNo);
+      } else {
+        sessionStorage.removeItem('pl_preselect_lc');
       }
     } catch (e) { /* ignore */ }
-    onNavigate('profit-loss-section');
+    onNavigate('profit-loss-section', lcNo || null);
   };
 
   const handleManualRefresh = async () => {
@@ -468,18 +470,15 @@ const PLAssessmentWidget = ({
               return (
                 <div
                   key={item._id || item.lcNo}
-                  className="p-2.5 rounded-xl border border-gray-200/80 bg-gray-50/40 hover:bg-emerald-50/30 hover:border-emerald-200/80 transition-all"
+                  onClick={() => handleOpenInPL(item.lcNo)}
+                  title="Click to open this LC in Profit & Loss"
+                  className="p-2.5 rounded-xl border border-gray-200/80 bg-gray-50/40 hover:bg-emerald-50/40 hover:border-emerald-300/80 transition-all cursor-pointer group"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenInPL(item.lcNo)}
-                        title="Open in Profit & Loss"
-                        className="text-xs font-bold text-gray-900 hover:text-emerald-700 transition-colors truncate block max-w-full text-left cursor-pointer"
-                      >
+                      <span className="text-xs font-bold text-gray-900 group-hover:text-emerald-700 transition-colors truncate block max-w-full text-left">
                         LC #{item.lcNo}
-                      </button>
+                      </span>
                       {item.productNames && (
                         <p className="text-[11px] text-gray-500 truncate mt-0.5" title={item.productNames}>
                           {item.productNames}
@@ -489,7 +488,10 @@ const PLAssessmentWidget = ({
 
                     <button
                       type="button"
-                      onClick={() => handleMarkDone(item)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleMarkDone(item);
+                      }}
                       disabled={isBusy}
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11px] font-bold transition-all cursor-pointer shadow-2xs active:scale-95 shrink-0"
                       title="Mark P&L assessment as done"

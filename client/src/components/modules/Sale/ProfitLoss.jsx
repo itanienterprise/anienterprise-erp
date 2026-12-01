@@ -251,7 +251,7 @@ const isOrderRecord = (sale) => {
   return sType === 'order' || inv.startsWith('ORD') || sale.isOrderEntry === true;
 };
 
-export default function ProfitLoss({ salesRecords: rawSalesRecords, products }) {
+export default function ProfitLoss({ salesRecords: rawSalesRecords, products, initialLcNo }) {
   // Exclude order bookings so only actual sales are included in Profit & Loss
   const salesRecords = useMemo(
     () => (rawSalesRecords || []).filter(sale => !isOrderRecord(sale)),
@@ -267,16 +267,21 @@ export default function ProfitLoss({ salesRecords: rawSalesRecords, products }) 
   const [saleTypeFilter, setSaleTypeFilter] = useState('All'); // 'All', 'General', 'Border'
   const [selectedProduct, setSelectedProduct] = useState('All');
   const [selectedLcNo, setSelectedLcNo] = useState(() => {
+    if (initialLcNo && String(initialLcNo).trim()) return String(initialLcNo).trim();
     try {
       const preselected = sessionStorage.getItem('pl_preselect_lc');
-      if (preselected) {
-        sessionStorage.removeItem('pl_preselect_lc');
-        return preselected;
-      }
+      if (preselected && preselected.trim()) return preselected.trim();
     } catch (e) { /* ignore */ }
     return 'All';
   });
-  const [lcSearch, setLcSearch] = useState('');
+  const [lcSearch, setLcSearch] = useState(() => {
+    if (initialLcNo && String(initialLcNo).trim()) return String(initialLcNo).trim();
+    try {
+      const preselected = sessionStorage.getItem('pl_preselect_lc');
+      if (preselected && preselected.trim()) return preselected.trim();
+    } catch (e) { /* ignore */ }
+    return '';
+  });
   const [showLcDropdown, setShowLcDropdown] = useState(false);
   const [showFilterPanel, setShowFilterPanel] = useState(false);
   const [lcRecords, setLcRecords] = useState([]);
@@ -345,6 +350,27 @@ export default function ProfitLoss({ salesRecords: rawSalesRecords, products }) 
     setCogProductFilter('ALL');
     setSalesProductFilter('ALL');
   }, [selectedLcNo]);
+
+  // Apply pre-selected LC from Dashboard P&L Assessment widget (prop or sessionStorage)
+  useEffect(() => {
+    let targetLc = initialLcNo ? String(initialLcNo).trim() : '';
+    if (!targetLc) {
+      try {
+        const stored = sessionStorage.getItem('pl_preselect_lc');
+        if (stored && stored.trim()) {
+          targetLc = stored.trim();
+        }
+      } catch (e) { /* ignore */ }
+    }
+    if (targetLc) {
+      setSelectedLcNo(targetLc);
+      setLcSearch(targetLc);
+      setShowLcDropdown(false);
+      try {
+        sessionStorage.removeItem('pl_preselect_lc');
+      } catch (e) { /* ignore */ }
+    }
+  }, [initialLcNo]);
 
   useEffect(() => {
     const fetchLCData = async () => {

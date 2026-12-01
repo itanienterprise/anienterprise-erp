@@ -3533,7 +3533,7 @@ function App() {
           />
         );
       case 'profit-loss-section':
-        return <ProfitLoss salesRecords={salesRecords} products={products} />;
+        return <ProfitLoss salesRecords={salesRecords} products={products} initialLcNo={notifHighlightId} />;
       case 'cost-of-goods-section':
         return (
           <CostOfGoods
