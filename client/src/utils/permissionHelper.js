@@ -356,7 +356,8 @@ export const MODULES_LIST = [
             { key: 'locationMap', label: 'Location & Map' },
             { key: 'recentActivity', label: 'Recent Activity Feed' },
             { key: 'pendingRequests', label: 'Pending Requests Hub' },
-            { key: 'activeUsers', label: 'Active Users Today' }
+            { key: 'activeUsers', label: 'Active Users Today' },
+            { key: 'plAssessmentLcs', label: 'P&L Assessment LCs' }
         ]
     },
     { 
@@ -515,7 +516,7 @@ export const getDefaultPermissionsForRole = (role) => {
         defaults['dashboard'] = {
             view: true, add: true, edit: true, delete: false, special: true,
             profile: true, bankDollarRates: true, syncDollarRates: canSyncByDefault, lcGraph: true, pieChart: true, orderSales: true,
-            collectionSales: true, todoList: true, locationMap: true, recentActivity: true, pendingRequests: true, activeUsers: true
+            collectionSales: true, todoList: true, locationMap: true, recentActivity: true, pendingRequests: true, activeUsers: true, plAssessmentLcs: true
         };
     }
 

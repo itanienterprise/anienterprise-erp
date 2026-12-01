@@ -36,6 +36,7 @@ import { getSocket } from '../../../utils/socket';
 import BankDollarRatesWidget from './BankDollarRatesWidget';
 import PendingRequestsWidget from './PendingRequestsWidget';
 import ActiveUsersWidget from './ActiveUsersWidget';
+import PLAssessmentWidget from './PLAssessmentWidget';
 import './Dashboard.css';
 import { queryClient } from '../../../utils/queryClient';
 
@@ -1772,6 +1773,7 @@ const Dashboard = ({
   const hasCard8 = canAccess('lcGraph', 'lcManagement');
   const hasCard9 = canAccess('recentActivity', 'log');
   const hasActiveUsers = canAccess('activeUsers', 'log');
+  const hasPlAssessment = canAccess('plAssessmentLcs', 'profitLoss');
 
   const row3CardsCount = (hasCard7 ? 1 : 0) + (hasCard8 ? 1 : 0) + (hasCard9 ? 1 : 0);
   const isCard3InRow3 = hasCard3 && (row3CardsCount === 1 || row3CardsCount === 2);
@@ -2960,8 +2962,8 @@ const Dashboard = ({
         </>
       )}
 
-      {/* ─── ROW 4: Distribution Pie & Active Users Today Widget (Fixed Standard Card Width) ─── */}
-      {((hasCard3 && !isCard3InRow3 && row3CardsCount > 0) || hasActiveUsers) && (
+      {/* ─── ROW 4: Distribution Pie, Active Users Today & P&L Assessment LCs (Fixed Standard Card Width) ─── */}
+      {((hasCard3 && !isCard3InRow3 && row3CardsCount > 0) || hasActiveUsers || hasPlAssessment) && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 gap-6">
           {hasCard3 && !isCard3InRow3 && row3CardsCount > 0 && (
             <div className="col-span-1">
@@ -2971,6 +2973,20 @@ const Dashboard = ({
           {hasActiveUsers && (
             <div className="col-span-1">
               <ActiveUsersWidget onNavigate={onNavigate} />
+            </div>
+          )}
+          {hasPlAssessment && (
+            <div className="col-span-1">
+              <PLAssessmentWidget
+                lcRecords={lcRecords}
+                setLcRecords={setLcRecords}
+                lcStockRecords={lcStockRecords}
+                stockRecords={stockRecords}
+                salesRecords={salesRecords}
+                products={products}
+                onNavigate={onNavigate}
+                onRefresh={fetchLcRecords}
+              />
             </div>
           )}
         </div>

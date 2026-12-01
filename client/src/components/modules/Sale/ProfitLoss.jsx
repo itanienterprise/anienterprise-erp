@@ -266,7 +266,16 @@ export default function ProfitLoss({ salesRecords: rawSalesRecords, products }) 
   const [endDate, setEndDate] = useState('');
   const [saleTypeFilter, setSaleTypeFilter] = useState('All'); // 'All', 'General', 'Border'
   const [selectedProduct, setSelectedProduct] = useState('All');
-  const [selectedLcNo, setSelectedLcNo] = useState('All');
+  const [selectedLcNo, setSelectedLcNo] = useState(() => {
+    try {
+      const preselected = sessionStorage.getItem('pl_preselect_lc');
+      if (preselected) {
+        sessionStorage.removeItem('pl_preselect_lc');
+        return preselected;
+      }
+    } catch (e) { /* ignore */ }
+    return 'All';
+  });
   const [lcSearch, setLcSearch] = useState('');
   const [showLcDropdown, setShowLcDropdown] = useState(false);
   const [showFilterPanel, setShowFilterPanel] = useState(false);

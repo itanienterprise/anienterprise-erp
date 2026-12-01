@@ -2057,7 +2057,8 @@ const getDefaultPermissionsForRole = (role) => {
     defaults['dashboard'] = {
       view: true, profile: true, bankDollarRates: true, lcGraph: true, pieChart: true,
       orderSales: true, collectionSales: true, todoList: true,
-      locationMap: true, recentActivity: true
+      locationMap: true, recentActivity: true, pendingRequests: true, activeUsers: true,
+      plAssessmentLcs: true
     };
   }
 
@@ -6738,6 +6739,47 @@ apiRouter.put('/api/lc-management/:id', async (req, res) => {
     checkLcExpiryNotifications().catch(err => console.error('[LCNotification] Error triggering check on update:', err));
   } catch (err) {
     res.status(400).json({ message: err.message });
+  }
+});
+
+// Mark LC as Done for Profit & Loss Assessment (Dashboard Widget)
+apiRouter.patch('/api/lc-management/:id/pl-assessment-done', async (req, res) => {
+  try {
+    const user = req.session?.user;
+    if (!user) {
+      return res.status(401).json({ message: 'Authentication required' });
+    }
+    const roleLower = (user.role || '').toLowerCase().trim();
+    const isAdmin = user.username === 'admin' || roleLower === 'admin' || roleLower === 'administrator' || roleLower === 'superadmin';
+    if (!isAdmin && user.permissions?.dashboard && user.permissions.dashboard.plAssessmentLcs === false) {
+      return res.status(403).json({ message: 'Access denied: P&L Assessment LCs permission is disabled' });
+    }
+
+    const existing = await LCManagement.findById(req.params.id);
+    if (!existing) return res.status(404).json({ message: 'LC record not found' });
+
+    const decrypted = decryptData(existing.data) || {};
+    const updatedPayload = {
+      ...decrypted,
+      plAssessmentDone: true,
+      plAssessmentDoneAt: new Date().toISOString(),
+      plAssessmentDoneBy: user.name || user.username || 'System'
+    };
+
+    const encryptedData = encryptData(updatedPayload);
+    const updatedRecord = await LCManagement.findByIdAndUpdate(
+      req.params.id,
+      { data: encryptedData },
+      { returnDocument: 'after' }
+    );
+    const result = { ...updatedPayload, _id: updatedRecord._id, createdAt: updatedRecord.createdAt };
+    invalidateMemoryCache('lc-management');
+    broadcastUpdate('lc-management', 'update', { id: req.params.id, lc: result });
+    req._broadcastDone = true;
+    res.json(result);
+  } catch (err) {
+    console.error('Error marking LC P&L assessment done:', err);
+    res.status(500).json({ message: err.message });
   }
 });
 
