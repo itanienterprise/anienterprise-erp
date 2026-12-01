@@ -3548,6 +3548,8 @@ function App() {
             onDeleteConfirm={setDeleteConfirm}
             addNotification={addNotification}
             onNavigate={handleNavigate}
+            highlightId={notifHighlightId}
+            isRequestedNotif={notifIsRequested}
           />
         );
       case 'backup-restore-section': {

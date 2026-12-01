@@ -18,6 +18,8 @@ const TITLE_TO_VIEW = [
     { pattern: /\bPUR-[0-9]+/i, view: 'purchase-sale-section' },
     { pattern: /\bSAL-[0-9]+/i, view: 'general-sale-section' },
     { pattern: /\bTKN-?[0-9]+/i, view: 'token-section' },
+    { pattern: /\bDR-?[0-9]+/i, view: 'deal-receive-section' },
+    { pattern: /\bLCP-?[0-9]+/i, view: 'lc-purchase-section' },
 
     // Packing List (place BEFORE general sale to prevent 'Invoice No' from matching sale)
     { pattern: /\bpacking(?:\s+list)?\b/i, view: 'packing-list-section' },
@@ -38,7 +40,8 @@ const TITLE_TO_VIEW = [
     // IP Record
     { pattern: /\bip\b/i, view: 'ip-section' },
 
-    // Deal Receive & Purchase Deal (place BEFORE generic purchase/LC)
+    // Cost of Goods, Deal Receive & Purchase Deal (place BEFORE generic purchase/LC)
+    { pattern: /\b(?:cost\s+of\s+goods|cog)\b/i, view: 'cost-of-goods-section' },
     { pattern: /\bdeal\s+receive\b/i, view: 'deal-receive-section' },
     { pattern: /\bpurchase\s+deal\b/i, view: 'lc-purchase-section' },
 

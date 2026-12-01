@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import axios from '../../../utils/api';
 import { queryClient } from '../../../utils/queryClient';
 import { getSocket } from '../../../utils/socket';
+import { watchAndScrollToHighlight, computePageForMatch } from '../../../utils/notifNavigation';
 import {
     SearchIcon, PlusIcon, FunnelIcon, BarChartIcon, XIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, BoxIcon, TrashIcon, EditIcon, EyeIcon
 } from '../../Icons';
@@ -314,7 +315,14 @@ const SearchableFilterSelect = ({
     );
 };
 
-const LCPurchaseManagement = ({ currentUser, addNotification, refreshPendingIndicators }) => {
+const LCPurchaseManagement = ({ currentUser, addNotification, refreshPendingIndicators, highlightId }) => {
+    const rowRefs = useRef({});
+    const isHighlighted = (item) => {
+        if (!highlightId || !item) return false;
+        const cleanH = String(highlightId).replace(/-/g, '').trim().toLowerCase();
+        const itemPid = String(item.purchaseId || '').replace(/-/g, '').trim().toLowerCase();
+        return String(item._id) === String(highlightId).trim() || (itemPid && itemPid === cleanH);
+    };
     const canAdd = hasPermission(currentUser, 'lcPurchase', 'add');
     const canEdit = hasPermission(currentUser, 'lcPurchase', 'edit');
     const canDelete = hasPermission(currentUser, 'lcPurchase', 'delete');
@@ -795,7 +803,16 @@ const LCPurchaseManagement = ({ currentUser, addNotification, refreshPendingIndi
                 queryClient.invalidateQueries({ queryKey: ['stock'] });
                 window.dispatchEvent(new CustomEvent('erp_data_updated', { detail: { module: 'lc-purchases', action: 'update' } }));
                 if (addNotification) {
-                    addNotification(`Purchase Deal ${pId} updated successfully`, 'success');
+                    const userName = currentUser?.name || currentUser?.username || 'User';
+                    addNotification(
+                        'Purchase Deal Updated',
+                        `Purchase Deal ${pId} (${formData.supplierName || ''}${formData.brand ? ` • ${formData.brand}` : ''}) has been updated by ${userName}.`,
+                        ['admin', 'incharge', 'sales manager', 'head of sales'],
+                        [],
+                        false,
+                        'lc-purchase-section',
+                        pId
+                    );
                 }
                 setShowModal(false);
                 setEditingRecord(null);
@@ -821,7 +838,17 @@ const LCPurchaseManagement = ({ currentUser, addNotification, refreshPendingIndi
             setRecords(prev => [savedRecord, ...prev.filter(r => r._id !== savedRecord._id)]);
             queryClient.invalidateQueries({ queryKey: ['lcPurchases'] });
             if (addNotification) {
-                addNotification(`Purchase Deal ${savedRecord.purchaseId || nextId} created successfully`, 'success');
+                const createdPid = (savedRecord.purchaseId || nextId || '').replace(/-/g, '');
+                const userName = currentUser?.name || currentUser?.username || 'User';
+                addNotification(
+                    'New Purchase Deal Created',
+                    `Purchase Deal ${createdPid} (${formData.supplierName || ''}${formData.brand ? ` • ${formData.brand}` : ''}) has been created by ${userName}.`,
+                    ['admin', 'incharge', 'sales manager', 'head of sales'],
+                    [],
+                    false,
+                    'lc-purchase-section',
+                    createdPid
+                );
             }
             setShowModal(false);
         } catch (err) {
@@ -1036,6 +1063,22 @@ const LCPurchaseManagement = ({ currentUser, addNotification, refreshPendingIndi
         const start = (currentPage - 1) * size;
         return sortedRecords.slice(start, start + size);
     }, [sortedRecords, currentPage, pageSize]);
+
+    useEffect(() => {
+        if (!highlightId) return;
+        setShowModal(false);
+        setViewData(null);
+
+        const targetPage = computePageForMatch(sortedRecords, isHighlighted, pageSize === 'all' ? ALL_PAGE_SIZE : pageSize);
+        if (targetPage !== null) {
+            if (currentPage !== targetPage) setCurrentPage(targetPage);
+        } else if ((records || []).some(isHighlighted)) {
+            if (searchQuery) setSearchQuery('');
+            setFilters({ startDate: '', endDate: '', status: 'All', supplierName: [], productName: [], brand: [] });
+        }
+
+        return watchAndScrollToHighlight(rowRefs, highlightId);
+    }, [highlightId, sortedRecords, records, pageSize]);
 
 
     const isFilterActive = (val) => Array.isArray(val) ? val.length > 0 && !val.includes('all') : Boolean(val);
@@ -1365,8 +1408,13 @@ const LCPurchaseManagement = ({ currentUser, addNotification, refreshPendingIndi
                                     const unitLabel = item.uom === 'Truck' ? 'Trucks' : 'KG';
                                     const dealStatus = getDealStatus(purchaseQty, remaining);
 
+                                    const rowHighlighted = isHighlighted(item);
                                     return (
-                                        <tr key={item._id || idx} className="hover:bg-blue-50/40 transition-colors">
+                                        <tr
+                                            key={item._id || idx}
+                                            ref={el => { if (item.purchaseId) rowRefs.current[item.purchaseId.replace(/-/g, '')] = el; if (item._id) rowRefs.current[item._id] = el; }}
+                                            className={`hover:bg-blue-50/40 transition-colors ${rowHighlighted ? 'notif-row-highlight' : ''}`}
+                                        >
                                             <td className="px-4 py-3.5 text-xs font-bold text-gray-400 text-center whitespace-nowrap">{sl}</td>
                                             <td className="px-4 py-3.5 text-sm font-semibold text-gray-700 whitespace-nowrap">{formatDate(item.date)}</td>
                                             <td className="px-4 py-3.5 text-sm font-black whitespace-nowrap">

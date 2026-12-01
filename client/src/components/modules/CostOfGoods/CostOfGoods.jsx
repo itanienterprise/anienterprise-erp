@@ -5,6 +5,7 @@ import { API_BASE_URL, SortIcon, formatDate } from '../../../utils/helpers';
 import axios from '../../../utils/api';
 import { queryClient } from '../../../utils/queryClient';
 import { getSocket } from '../../../utils/socket';
+import { watchAndScrollToHighlight } from '../../../utils/notifNavigation';
 import './CostOfGoods.css';
 import { hasPermission } from '../../../utils/permissionHelper';
 import CustomDatePicker from '../../shared/CustomDatePicker';
@@ -23,8 +24,22 @@ const CostOfGoods = ({
     editingId,
     setEditingId,
     onDeleteConfirm,
+    addNotification,
     onNavigate,
+    highlightId,
 }) => {
+    const rowRefs = useRef({});
+    const isHighlighted = (record) => {
+        if (!highlightId || !record) return false;
+        const rawH = String(highlightId).trim().toLowerCase();
+        const cleanH = rawH.replace(/-/g, '');
+        return (
+            String(record._id) === String(highlightId).trim() ||
+            (record.invoiceNo && String(record.invoiceNo).trim().toLowerCase() === rawH) ||
+            (record.dealReceiveId && String(record.dealReceiveId).replace(/-/g, '').trim().toLowerCase() === cleanH) ||
+            (record.lcNo && String(record.lcNo).trim().toLowerCase() === rawH)
+        );
+    };
     const canEdit = hasPermission(currentUser, 'costOfGoods', 'edit');
     const canDelete = hasPermission(currentUser, 'costOfGoods', 'delete');
     const canCreate = hasPermission(currentUser, 'costOfGoods', 'add');
@@ -1027,8 +1042,24 @@ const CostOfGoods = ({
             resetForm();
             setSubmitStatus(null);
 
-            if (editingId) await axios.put(url, payload);
-            else await axios.post(url, payload);
+            let savedRes = null;
+            if (editingId) savedRes = await axios.put(url, payload);
+            else savedRes = await axios.post(url, payload);
+
+            if (addNotification) {
+                const userName = currentUser?.name || currentUser?.username || 'User';
+                const invLabel = payload.invoiceNo ? `Invoice No: ${payload.invoiceNo}` : (payload.lcNo ? `LC No: ${payload.lcNo}` : '');
+                const hlKey = savedRes?.data?._id || editingId || payload.invoiceNo || payload.lcNo || '';
+                addNotification(
+                    editingId ? 'Cost of Goods Updated' : 'New Cost of Goods Created',
+                    `Cost of Goods (${invLabel}${payload.brand ? ` • ${payload.brand}` : ''}) has been ${editingId ? 'updated' : 'created'} by ${userName}.`,
+                    ['admin', 'incharge', 'sales manager', 'head of sales'],
+                    [],
+                    false,
+                    'cost-of-goods-section',
+                    hlKey
+                );
+            }
 
             queryClient.invalidateQueries({ queryKey: ['cost-of-goods'] });
             queryClient.invalidateQueries({ queryKey: ['costOfGoods'] });
@@ -1288,6 +1319,29 @@ const CostOfGoods = ({
         
         return groups;
     }, [sortedRecords, lcs]);
+
+    useEffect(() => {
+        if (!highlightId) return;
+        setShowForm(false);
+        setViewData(null);
+
+        const matchInSorted = sortedRecords.find(isHighlighted);
+        if (matchInSorted) {
+            const groupKey = matchInSorted.lcNo || 'Unassigned';
+            if (expandedLc !== groupKey) {
+                setExpandedLc(groupKey);
+            }
+        } else {
+            const matchInAll = (records || []).find(isHighlighted);
+            if (matchInAll) {
+                if (searchQuery) setSearchQuery('');
+                setFilters({ startDate: '', endDate: '', lcNo: '', supplier: '', product: '', brand: '' });
+                setExpandedLc(matchInAll.lcNo || 'Unassigned');
+            }
+        }
+
+        return watchAndScrollToHighlight(rowRefs, highlightId);
+    }, [highlightId, sortedRecords, records]);
 
     return (
         <div style={{ animation: 'fadeIn 0.5s ease-out' }} className="space-y-6">
@@ -1957,10 +2011,16 @@ const CostOfGoods = ({
                                                     const rateKgBdtVal = rateKgUsdVal * bdtRateVal;
                                                     const cfExpVal = record.cfOtherExpense !== undefined ? record.cfOtherExpense : '9';
                                                     const costingKgVal = rateKgBdtVal + (parseFloat(cfExpVal) || 0);
+                                                    const rowHighlighted = isHighlighted(record);
                                                     return (
                                                         <tr
                                                             key={record._id}
-                                                            className={`border-b border-gray-50 transition-colors hover:bg-gray-50/70 ${isSelected ? 'bg-blue-50' : ''}`}
+                                                            ref={el => {
+                                                                if (record._id) rowRefs.current[record._id] = el;
+                                                                if (record.invoiceNo) rowRefs.current[record.invoiceNo] = el;
+                                                                if (record.dealReceiveId) rowRefs.current[record.dealReceiveId] = el;
+                                                            }}
+                                                            className={`border-b border-gray-50 transition-colors hover:bg-gray-50/70 ${isSelected ? 'bg-blue-50' : ''} ${rowHighlighted ? 'notif-row-highlight' : ''}`}
                                                             onClick={() => { if (isSelectionMode) toggleSelection(record._id); }}
                                                             onContextMenu={e => {
                                                                 e.preventDefault();

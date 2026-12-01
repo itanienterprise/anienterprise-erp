@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import axios from '../../../utils/api';
 import { queryClient } from '../../../utils/queryClient';
 import { getSocket } from '../../../utils/socket';
+import { watchAndScrollToHighlight, computePageForMatch } from '../../../utils/notifNavigation';
 import {
     SearchIcon, PlusIcon, FunnelIcon, BarChartIcon, XIcon, CheckIcon, ChevronDownIcon, ChevronUpIcon, BoxIcon, TrashIcon, EditIcon, EyeIcon
 } from '../../Icons';
@@ -260,7 +261,22 @@ const SearchableFilterSelect = ({
     );
 };
 
-const DealReceiveManagement = ({ currentUser, addNotification, refreshPendingIndicators }) => {
+const DealReceiveManagement = ({ currentUser, addNotification, refreshPendingIndicators, highlightId }) => {
+    const rowRefs = useRef({});
+    const isHighlighted = (item) => {
+        if (!highlightId || !item) return false;
+        const cleanH = String(highlightId).replace(/-/g, '').trim().toLowerCase();
+        const rawH = String(highlightId).trim().toLowerCase();
+        const itemDrId = String(item.receiveId || '').replace(/-/g, '').trim().toLowerCase();
+        const itemInv = String(item.invoiceNo || '').trim().toLowerCase();
+        const itemPid = String(item.purchaseId || '').replace(/-/g, '').trim().toLowerCase();
+        return (
+            String(item._id) === String(highlightId).trim() ||
+            (itemDrId && itemDrId === cleanH) ||
+            (itemInv && itemInv === rawH) ||
+            (itemPid && itemPid === cleanH)
+        );
+    };
     const canAdd = hasPermission(currentUser, 'dealReceive', 'add');
     const canEdit = hasPermission(currentUser, 'dealReceive', 'edit');
     const canDelete = hasPermission(currentUser, 'dealReceive', 'delete');
@@ -910,6 +926,22 @@ const DealReceiveManagement = ({ currentUser, addNotification, refreshPendingInd
         return sortedRecords.slice(start, start + size);
     }, [sortedRecords, currentPage, pageSize]);
 
+    useEffect(() => {
+        if (!highlightId) return;
+        setShowForm(false);
+        setViewData(null);
+
+        const targetPage = computePageForMatch(sortedRecords, isHighlighted, pageSize === 'all' ? ALL_PAGE_SIZE : pageSize);
+        if (targetPage !== null) {
+            if (currentPage !== targetPage) setCurrentPage(targetPage);
+        } else if ((records || []).some(isHighlighted)) {
+            if (searchQuery) setSearchQuery('');
+            setFilters({ startDate: '', endDate: '', status: 'All', purchaseId: [], exporter: [], supplierName: [], productName: [], brand: [] });
+        }
+
+        return watchAndScrollToHighlight(rowRefs, highlightId);
+    }, [highlightId, sortedRecords, records, pageSize]);
+
     const resetForm = () => {
         setFormData(defaultFormData);
         setEditingId(null);
@@ -1015,11 +1047,35 @@ const DealReceiveManagement = ({ currentUser, addNotification, refreshPendingInd
             const prevRecord = editingId ? records.find(r => r._id === editingId) : null;
 
             if (editingId) {
-                await axios.put(`${API_BASE_URL}/api/deal-receives/${editingId}`, payload);
-                if (addNotification) addNotification('Deal Receive updated successfully', 'success');
+                const res = await axios.put(`${API_BASE_URL}/api/deal-receives/${editingId}`, payload);
+                if (addNotification) {
+                    const drId = res.data?.receiveId || prevRecord?.receiveId || payload.receiveId || '';
+                    const userName = currentUser?.name || currentUser?.username || 'User';
+                    addNotification(
+                        'Deal Receive Updated',
+                        `Deal Receive ${drId}${payload.invoiceNo ? ` (Invoice No: ${payload.invoiceNo})` : ''} for ${(payload.purchaseId || '').replace(/-/g, '')}${payload.brand ? ` • ${payload.brand}` : ''} has been updated by ${userName}.`,
+                        ['admin', 'incharge', 'sales manager', 'head of sales'],
+                        [],
+                        false,
+                        'deal-receive-section',
+                        drId || payload.invoiceNo || editingId
+                    );
+                }
             } else {
-                await axios.post(`${API_BASE_URL}/api/deal-receives`, payload);
-                if (addNotification) addNotification('Deal Receive recorded successfully', 'success');
+                const res = await axios.post(`${API_BASE_URL}/api/deal-receives`, payload);
+                if (addNotification) {
+                    const drId = res.data?.receiveId || '';
+                    const userName = currentUser?.name || currentUser?.username || 'User';
+                    addNotification(
+                        'New Deal Receive Recorded',
+                        `Deal Receive ${drId}${payload.invoiceNo ? ` (Invoice No: ${payload.invoiceNo})` : ''} for ${(payload.purchaseId || '').replace(/-/g, '')}${payload.brand ? ` • ${payload.brand}` : ''} has been recorded by ${userName}.`,
+                        ['admin', 'incharge', 'sales manager', 'head of sales'],
+                        [],
+                        false,
+                        'deal-receive-section',
+                        drId || payload.invoiceNo || res.data?._id || ''
+                    );
+                }
             }
 
             await syncDealQuantities(formData.dealRefId, formData.purchaseId);
@@ -2122,8 +2178,17 @@ const DealReceiveManagement = ({ currentUser, addNotification, refreshPendingInd
                                             const qtyNum = parseFloat(item.quantity) || 0;
                                             const costingVal = parseFloat(item.costingKg) || 0;
 
+                                            const rowHighlighted = isHighlighted(item);
                                             return (
-                                                <tr key={item._id || idx} className="hover:bg-blue-50/40 transition-colors">
+                                                <tr
+                                                    key={item._id || idx}
+                                                    ref={el => {
+                                                        if (item.receiveId) rowRefs.current[item.receiveId] = el;
+                                                        if (item.invoiceNo) rowRefs.current[item.invoiceNo] = el;
+                                                        if (item._id) rowRefs.current[item._id] = el;
+                                                    }}
+                                                    className={`hover:bg-blue-50/40 transition-colors ${rowHighlighted ? 'notif-row-highlight' : ''}`}
+                                                >
                                                     <td className="px-4 py-3.5 text-xs font-bold text-gray-400 text-center whitespace-nowrap">{sl}</td>
                                                     <td className="px-4 py-3.5 text-sm font-semibold text-gray-700 whitespace-nowrap">{formatDate(item.date)}</td>
                                                     <td className="px-4 py-3.5 text-sm font-black whitespace-nowrap">
