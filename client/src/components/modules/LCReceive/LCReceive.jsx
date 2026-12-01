@@ -1719,6 +1719,15 @@ function LCReceive({
                         const costing = getCogCostingDetails(matchedCog);
                         entry.purchasedPrice = costing.price;
                         entry.invoiceQty = costing.qty;
+
+                        // Auto-fill vehicle truck plate from COG when product truckNo is empty or a numeric count
+                        const cogTruck = String(matchedCog.truckNo || '').trim();
+                        const curProdTruck = String(product.truckNo || '').trim();
+                        const isCogPlate = cogTruck.length >= 4 && !/^\d{1,3}$/.test(cogTruck);
+                        const isCurEmptyOrCount = !curProdTruck || /^\d{1,3}$/.test(curProdTruck);
+                        if (isCogPlate && isCurEmptyOrCount) {
+                            product.truckNo = cogTruck;
+                        }
                     } else {
                         entry.purchasedPrice = '';
                         entry.invoiceQty = '';
@@ -3512,10 +3521,30 @@ function LCReceive({
 
         // Precompute productGroups once in memo to avoid heavy iterations during table JSX rendering
         groups.forEach(entry => {
+            const resolveItemTruckNo = (item) => {
+                const raw = String(item.truckNo || '').trim();
+                if (raw.length >= 4 && !/^\d{1,3}$/.test(raw)) return raw;
+                if (Array.isArray(costOfGoods) && costOfGoods.length > 0) {
+                    const itemCogId = String(item.matchedCogId || '').trim();
+                    const itemInv = String(item.invoiceNo || '').trim().toLowerCase();
+                    const entryLc = String(entry.lcNo || item.lcNo || '').trim().toLowerCase();
+                    const matchedCog =
+                        (itemCogId && costOfGoods.find(c => String(c._id) === itemCogId)) ||
+                        (itemInv && costOfGoods.find(c =>
+                            String(c.invoiceNo || '').trim().toLowerCase() === itemInv &&
+                            (!entryLc || !c.lcNo || String(c.lcNo).trim().toLowerCase() === entryLc)
+                        ));
+                    const cogTruck = String(matchedCog?.truckNo || '').trim();
+                    if (cogTruck.length >= 4 && !/^\d{1,3}$/.test(cogTruck)) return cogTruck;
+                }
+                return raw;
+            };
+
             const uniqueEntriesMap = (entry.entries || []).reduce((acc, item) => {
-                const key = `${item.productName}-${item.brand || ''}-${item.truckNo}-${item.unit}`;
+                const displayTruckNo = resolveItemTruckNo(item);
+                const key = `${item.productName}-${item.brand || ''}-${displayTruckNo}-${item.unit}`;
                 if (!acc[key]) {
-                    acc[key] = { ...item, quantity: 0, sweepedQuantity: 0, inHouseQuantity: 0 };
+                    acc[key] = { ...item, truckNo: displayTruckNo, quantity: 0, sweepedQuantity: 0, inHouseQuantity: 0 };
                 }
                 const itemQty = parseFloat(item.quantity) || 0;
                 const swpQty = parseFloat(item.sweepedQuantity) || 0;
@@ -3546,7 +3575,7 @@ function LCReceive({
         });
 
         return groups;
-    }, [filteredRecords]);
+    }, [filteredRecords, costOfGoods]);
 
     const paginatedRecordsList = useMemo(() => {
         const start = (currentPage - 1) * pageSize;

@@ -461,11 +461,45 @@ const StockManagement = ({
         return [...hili, ...bogura, ...others];
     }, [warehouseData]);
 
+    const [historyCogRecords, setHistoryCogRecords] = useState([]);
+
+    useEffect(() => {
+        if (!viewRecord) return;
+        let active = true;
+        axios.get(`${API_BASE_URL}/api/cost-of-goods`)
+            .then(res => {
+                if (active && Array.isArray(res.data)) {
+                    setHistoryCogRecords(res.data);
+                }
+            })
+            .catch(() => {});
+        return () => { active = false; };
+    }, [viewRecord]);
+
     const activePurchaseHistory = useMemo(() => {
         if (!viewRecord) return [];
         const searchLower = historySearchQuery.toLowerCase().trim();
         const productName = (viewRecord.data.productName || '').trim().toLowerCase();
         const consumedWhIds = new Set();
+
+        const resolveHistoryTruckNo = (item) => {
+            const raw = String(item.truckNo || '').trim();
+            if (raw.length >= 4 && !/^\d{1,3}$/.test(raw)) return raw;
+            if (Array.isArray(historyCogRecords) && historyCogRecords.length > 0) {
+                const itemCogId = String(item.matchedCogId || '').trim();
+                const itemInv = String(item.invoiceNo || '').trim().toLowerCase();
+                const itemLc = String(item.lcNo || '').trim().toLowerCase();
+                const matchedCog =
+                    (itemCogId && historyCogRecords.find(c => String(c._id) === itemCogId)) ||
+                    (itemInv && historyCogRecords.find(c =>
+                        String(c.invoiceNo || '').trim().toLowerCase() === itemInv &&
+                        (!itemLc || !c.lcNo || String(c.lcNo).trim().toLowerCase() === itemLc)
+                    ));
+                const cogTruck = String(matchedCog?.truckNo || '').trim();
+                if (cogTruck.length >= 4 && !/^\d{1,3}$/.test(cogTruck)) return cogTruck;
+            }
+            return raw;
+        };
 
         const filteredRaw = (stockRecords || []).filter(item => {
             const status = (item.status || '').toLowerCase();
@@ -504,7 +538,8 @@ const StockManagement = ({
         });
 
         const groupedMap = filteredRaw.reduce((acc, item) => {
-            const key = `${item.date}_${item.lcNo}_${item.truckNo}`;
+            const displayTruckNo = resolveHistoryTruckNo(item);
+            const key = `${item.date}_${item.lcNo}_${displayTruckNo}`;
             const normalizeStr = (s) => (s || '').toString().trim().toLowerCase();
             const targetLC = normalizeStr(item.lcNo);
             const targetTruck = normalizeStr(item.truckNo);
@@ -591,6 +626,7 @@ const StockManagement = ({
             if (!acc[key]) {
                 acc[key] = {
                     ...item,
+                    truckNo: displayTruckNo,
                     allIds: [item._id],
                     brandsProcessed: new Set([targetBrand]),
                     totalQuantity: origLcQty,
@@ -750,7 +786,7 @@ const StockManagement = ({
             if (aVal > bVal) return config.direction === 'asc' ? 1 : -1;
             return 0;
         });
-    }, [viewRecord, historyTab, stockRecords, historySearchQuery, historyFilters, warehouseData, sortConfig.history]);
+    }, [viewRecord, historyTab, stockRecords, historySearchQuery, historyFilters, warehouseData, sortConfig.history, historyCogRecords]);
 
     const activeSaleHistory = useMemo(() => {
         if (!viewRecord) return [];
