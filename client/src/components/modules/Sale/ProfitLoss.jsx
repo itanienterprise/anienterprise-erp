@@ -243,7 +243,21 @@ const calculateNetSaleQty = (sale, item, entry, returnMap = {}) => {
   return { netQty, totalRet };
 };
 
-export default function ProfitLoss({ salesRecords, products }) {
+// Helper to identify order bookings (which share the sales collection but are not actual sales)
+const isOrderRecord = (sale) => {
+  if (!sale) return false;
+  const sType = (sale.saleType || '').trim().toLowerCase();
+  const inv = (sale.invoiceNo || sale.saleNo || '').trim().toUpperCase();
+  return sType === 'order' || inv.startsWith('ORD') || sale.isOrderEntry === true;
+};
+
+export default function ProfitLoss({ salesRecords: rawSalesRecords, products }) {
+  // Exclude order bookings so only actual sales are included in Profit & Loss
+  const salesRecords = useMemo(
+    () => (rawSalesRecords || []).filter(sale => !isOrderRecord(sale)),
+    [rawSalesRecords]
+  );
+
   // Filters State
   const [filterType, setFilterType] = useState('monthly'); // 'monthly', 'yearly', 'custom', 'all'
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
@@ -3145,13 +3159,14 @@ export default function ProfitLoss({ salesRecords, products }) {
                               <th className="py-2.5 px-4">Invoice / Customer</th>
                               <th className="py-2.5 px-4">Product & Brand</th>
                               <th className="py-2.5 px-4 text-right">Qty</th>
+                              <th className="py-2.5 px-4 text-right">Rate</th>
                               <th className="py-2.5 px-4 text-right font-black">Total Revenue</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-gray-100 text-xs text-gray-700 font-medium">
                             {displayedSales.length === 0 ? (
                               <tr>
-                                <td colSpan="4" className="py-8 text-center text-gray-400 font-semibold">No sales history found for this LC.</td>
+                                <td colSpan="5" className="py-8 text-center text-gray-400 font-semibold">No sales history found for this LC.</td>
                               </tr>
                             ) : (
                               displayedSales.map((sale, idx) => (
@@ -3174,6 +3189,9 @@ export default function ProfitLoss({ salesRecords, products }) {
                                   <td className="py-2.5 px-4 text-right font-bold text-gray-900 whitespace-nowrap">
                                     {sale.quantity.toLocaleString()}
                                   </td>
+                                  <td className="py-2.5 px-4 text-right font-semibold text-gray-700 whitespace-nowrap">
+                                    ৳ {Number(sale.unitPrice || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+                                  </td>
                                   <td className="py-2.5 px-4 text-right font-black text-emerald-600 whitespace-nowrap">
                                     ৳ {Math.round(sale.totalAmount).toLocaleString('en-IN')}
                                   </td>
@@ -3189,6 +3207,13 @@ export default function ProfitLoss({ salesRecords, products }) {
                                 </td>
                                 <td className="py-3.5 px-4 text-right font-black text-gray-900 whitespace-nowrap">
                                   {Math.round(displayedSales.reduce((sum, s) => sum + (parseFloat(s.quantity) || 0), 0)).toLocaleString('en-US')} KG
+                                </td>
+                                <td className="py-3.5 px-4 text-right font-bold text-gray-500 whitespace-nowrap">
+                                  {(() => {
+                                    const totQty = displayedSales.reduce((sum, s) => sum + (parseFloat(s.quantity) || 0), 0);
+                                    const totAmt = displayedSales.reduce((sum, s) => sum + (parseFloat(s.totalAmount) || 0), 0);
+                                    return totQty > 0 ? `৳ ${(totAmt / totQty).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '-';
+                                  })()}
                                 </td>
                                 <td className="py-3.5 px-4 text-right font-black text-emerald-600 whitespace-nowrap">
                                   ৳ {Math.round(displayedSales.reduce((sum, s) => sum + (parseFloat(s.totalAmount) || 0), 0)).toLocaleString('en-IN')}
@@ -3313,7 +3338,7 @@ export default function ProfitLoss({ salesRecords, products }) {
                 </span>
               </div>
 
-              <div className="w-full overflow-x-auto">
+              <div className="w-full">
                 <table className="w-full text-left border-collapse table-auto">
                   <thead>
                     <tr className="bg-gray-50/50 border-b border-gray-200 text-[11px] sm:text-xs font-bold text-gray-500 uppercase tracking-wider">

@@ -10489,23 +10489,29 @@ export const generateProfitLossPDF = async (params) => {
         // SECTION 7: Sales History
         if (selectedLcSales.length > 0) {
             renderTableTag("SALES HISTORY", [34, 197, 94]);
+            const totalQtyNum = totalLcSalesQty || selectedLcSales.reduce((s, i) => s + (parseFloat(i.quantity) || 0), 0);
+            const avgRateText = totalQtyNum > 0
+                ? `Tk ${(totalLcSalesAmount / totalQtyNum).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                : '-';
             const salesFooterRows = [
                 [
                     { content: 'Total Sales', colSpan: 3, styles: { fontStyle: 'bold', halign: 'right' } },
-                    { content: `${Math.round(totalLcSalesQty || selectedLcSales.reduce((s, i) => s + (parseFloat(i.quantity) || 0), 0)).toLocaleString()}`, styles: { fontStyle: 'bold' } },
+                    { content: `${Math.round(totalQtyNum).toLocaleString()}`, styles: { fontStyle: 'bold' } },
+                    { content: avgRateText, styles: { fontStyle: 'bold' } },
                     { content: `Tk ${Math.round(totalLcSalesAmount).toLocaleString('en-IN')}`, styles: { fontStyle: 'bold' } }
                 ]
             ];
             autoTable(doc, {
                 startY: currentY,
                 margin: { left: margin, right: margin },
-                head: [['Date', 'Invoice / Customer', 'Product & Brand', 'Quantity', 'Total Revenue (BDT)']],
+                head: [['Date', 'Invoice / Customer', 'Product & Brand', 'Quantity', 'Rate', 'Total Revenue (BDT)']],
                 body: [
                     ...selectedLcSales.map(sale => [
                         formatDate(sale.date),
                         `${sale.invoiceNo || '-'} / ${sale.customerName || '-'}`,
                         `${sale.productName || '-'} (${sale.brandName || '-'})`,
                         `${Math.round(sale.quantity || 0).toLocaleString()}`,
+                        `Tk ${Number(sale.unitPrice || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`,
                         `Tk ${Math.round(sale.totalAmount || 0).toLocaleString('en-IN')}`
                     ]),
                     ...salesFooterRows
@@ -10513,7 +10519,7 @@ export const generateProfitLossPDF = async (params) => {
                 theme: 'grid',
                 headStyles: { fillColor: [34, 197, 94], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 9, lineWidth: 0.1, strokeColor: [255, 255, 255] },
                 bodyStyles: { fontSize: 9, textColor: [30, 41, 59] },
-                columnStyles: { 3: { halign: 'right' }, 4: { halign: 'right', fontStyle: 'bold' } }
+                columnStyles: { 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right', fontStyle: 'bold' } }
             });
             currentY = doc.lastAutoTable.finalY + 6;
         }
