@@ -1460,8 +1460,8 @@ const Customer = ({
     }, [viewData, returnsList, effectiveSalesRecords]);
 
 
-    const combinedHistory = useMemo(() => {
-        if (!viewData) return [];
+    const { combinedHistory, openingBalance } = useMemo(() => {
+        if (!viewData) return { combinedHistory: [], openingBalance: 0 };
 
         // Combine sales, payments, payouts, purchases, and returns
         const sales = rawSalesWithUpdatedPrices.map(s => ({
@@ -1646,9 +1646,19 @@ const Customer = ({
             return matchesSearch && matchesFilters;
         });
 
-        if (!historySortConfig.key) return filteredAll;
+        let computedOpeningBalance = 0;
+        if (filteredAll.length > 0) {
+            const firstIdx = historyWithBalance.indexOf(filteredAll[0]);
+            if (firstIdx > 0) {
+                computedOpeningBalance = historyWithBalance[firstIdx - 1].runningBalance;
+            }
+        }
 
-        return [...filteredAll].sort((a, b) => {
+        if (!historySortConfig.key) {
+            return { combinedHistory: filteredAll, openingBalance: computedOpeningBalance };
+        }
+
+        const sorted = [...filteredAll].sort((a, b) => {
             const { key, direction } = historySortConfig;
             let aVal = a[key];
             let bVal = b[key];
@@ -1680,77 +1690,9 @@ const Customer = ({
             if (aVal > bVal) return direction === 'asc' ? 1 : -1;
             return 0;
         });
-    }, [viewData, purchasesList, matchedReturns, historySearchQuery, historyFilters, historySortConfig]);
 
-    const openingBalance = useMemo(() => {
-        if (!viewData) return 0;
-
-        const sales = rawSalesWithUpdatedPrices.map(s => ({
-            ...s,
-            type: 'sale',
-            sortDate: new Date(s.date)
-        }));
-        const payments = (viewData.paymentHistory || [])
-            .filter(p => (p.status || '').toLowerCase() !== 'requested')
-            .map(p => ({
-                ...p,
-                type: 'payment',
-                sortDate: new Date(p.date)
-            }));
-        const returns = (matchedReturns || []).map(r => ({
-            ...r,
-            type: 'return',
-            sortDate: new Date(r.date)
-        }));
-        const all = [...sales, ...payments, ...returns].sort(compareTransactions);
-
-        let currentBalance = 0;
-        const historyWithBalance = all.map(item => {
-            if (item.type === 'sale') {
-                const amt = parseFloat(item.amount) || 0;
-                const pd = parseFloat(item.paid) || 0;
-                const disc = parseFloat(item.discount) || 0;
-                currentBalance += (amt - pd - disc);
-            } else if (item.type === 'return') {
-                const amt = parseFloat(item.amount) || 0;
-                const exp = parseFloat(item.returnExpense || 0);
-                currentBalance -= (amt - exp);
-            } else {
-                const amt = parseFloat(item.amount) || 0;
-                const disc = parseFloat(item.discount) || 0;
-                currentBalance -= (amt + disc);
-            }
-            return { ...item, runningBalance: currentBalance };
-        });
-
-        // Apply filters only (do not sort)
-        const visibleChrono = historyWithBalance.filter(item => {
-            const matchesSearch = !historySearchQuery ||
-                ((item.invoiceNo || item.lcNo || '').toLowerCase().includes(historySearchQuery.toLowerCase())) ||
-                ((item.product || '').toLowerCase().includes(historySearchQuery.toLowerCase())) ||
-                ((item.method || '').toLowerCase().includes(historySearchQuery.toLowerCase())) ||
-                ((item.reference || '').toLowerCase().includes(historySearchQuery.toLowerCase()));
-
-            const matchesFilters =
-                (!historyFilters.startDate || new Date(item.date) >= new Date(historyFilters.startDate)) &&
-                (!historyFilters.endDate || new Date(item.date) <= new Date(historyFilters.endDate)) &&
-                (!historyFilters.lcNo || (item.invoiceNo === historyFilters.lcNo || item.lcNo === historyFilters.lcNo)) &&
-                (!historyFilters.product || item.product === historyFilters.product) &&
-                (!historyFilters.method || item.method === historyFilters.method);
-
-            return matchesSearch && matchesFilters;
-        });
-
-        if (visibleChrono.length === 0) return 0;
-
-        const firstVisibleItem = visibleChrono[0];
-        const firstIdx = historyWithBalance.indexOf(firstVisibleItem);
-
-        if (firstIdx > 0) {
-            return historyWithBalance[firstIdx - 1].runningBalance;
-        }
-        return 0;
-    }, [viewData, matchedReturns, historySearchQuery, historyFilters]);
+        return { combinedHistory: sorted, openingBalance: computedOpeningBalance };
+    }, [viewData, purchasesList, rawSalesWithUpdatedPrices, matchedReturns, historySearchQuery, historyFilters, historySortConfig]);
 
     const isFiltered = useMemo(() => {
         return !!(
@@ -2479,7 +2421,7 @@ const Customer = ({
                                         </div>
                                     </div>
 
-                                    {/* Mobile Top-Right Actions: Filter first, Print second, Close third - icon only */}
+                                    {/* Mobile Top-Right Actions: Filter first, Report second, Close third - icon only */}
                                     <div className="flex md:hidden items-center gap-1.5 absolute right-3.5 top-3.5 z-20">
                                         <button
                                             data-history-filter-btn="true"
@@ -2495,9 +2437,9 @@ const Customer = ({
                                         <button
                                             onClick={() => setShowHistoryReportFormatModal(true)}
                                             className="w-8 h-8 rounded-full border bg-white border-gray-200 text-gray-600 hover:bg-gray-50 transition-all shadow-sm flex items-center justify-center active:scale-95"
-                                            title="Print"
+                                            title="Report"
                                         >
-                                            <PrinterIcon className="w-4 h-4 text-gray-500" />
+                                            <BarChartIcon className="w-4 h-4 text-gray-500" />
                                         </button>
 
                                         <button
@@ -2639,14 +2581,6 @@ const Customer = ({
                                     {/* Desktop Actions (Original) */}
                                     <div className="hidden md:flex flex-1 md:self-start justify-end gap-2 relative">
                                         <button
-                                            onClick={() => setShowHistoryReportFormatModal(true)}
-                                            className="flex items-center gap-2 px-4 py-2 rounded-full border bg-white border-gray-200 text-gray-600 hover:bg-gray-50 hover:border-gray-300 transition-all shadow-sm group"
-                                        >
-                                            <PrinterIcon className="w-4 h-4 text-gray-400 group-hover:text-blue-600 transition-colors" />
-                                            <span className="text-sm font-medium">Print</span>
-                                        </button>
-
-                                        <button
                                             ref={historyFilterButtonRef}
                                             data-history-filter-btn="true"
                                             onClick={() => setShowHistoryFilterPanel(!showHistoryFilterPanel)}
@@ -2654,6 +2588,14 @@ const Customer = ({
                                         >
                                             <FunnelIcon className="w-4 h-4" />
                                             <span className="text-sm font-medium">Filter</span>
+                                        </button>
+
+                                        <button
+                                            onClick={() => setShowHistoryReportFormatModal(true)}
+                                            className="flex items-center gap-2 px-4 py-2 rounded-full border bg-white border-gray-200 text-gray-600 hover:bg-gray-50 hover:border-gray-300 transition-all shadow-sm group"
+                                        >
+                                            <BarChartIcon className="w-4 h-4 text-gray-400 group-hover:text-blue-600 transition-colors" />
+                                            <span className="text-sm font-medium">Report</span>
                                         </button>
 
                                         <button onClick={() => setViewData(null)} className="p-2 hover:bg-gray-50 text-gray-400 hover:text-gray-600 rounded-full transition-all">
