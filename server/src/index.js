@@ -6493,26 +6493,47 @@ apiRouter.get('/api/fund-transfers', async (req, res) => {
   }
 });
 
+// Helper: check if session user can set/manage Patty Cash Opening Balance (Admin or explicit pattyCash.openingBalance)
+const canManagePattyCashOpeningBalance = (userSession) => {
+  if (!userSession) return false;
+  const role = String(userSession.role || '').toLowerCase().trim();
+  const uname = String(userSession.username || '').toLowerCase().trim();
+  if (uname === 'admin' || role === 'admin' || role === 'administrator') return true;
+  return !!(userSession.permissions?.pattyCash?.openingBalance);
+};
+
 // Patty Cash APIs
 apiRouter.post('/api/patty-cash', async (req, res) => {
   try {
     const recordData = { ...req.body };
+    if (recordData.type === 'opening' || recordData.isOpeningBalance) {
+      if (!canManagePattyCashOpeningBalance(req.session?.user)) {
+        return res.status(403).json({ message: 'Forbidden: Only Admin or authorized users can set Opening Balance' });
+      }
+    }
     if (!recordData.voucherNo) {
       const allDocs = await PattyCash.find({});
+      const isPrefixOpening = recordData.type === 'opening' || recordData.isOpeningBalance;
       const isPrefixInflow = recordData.type === 'inflow';
-      const prefix = isPrefixInflow ? 'PCI' : 'PC';
+      const prefix = isPrefixOpening ? 'OB' : (isPrefixInflow ? 'PCI' : 'PC');
       let maxSeq = 0;
       allDocs.forEach(d => {
         try {
           const dec = decryptData(d.data);
           const v = String(dec?.voucherNo || '').trim().toUpperCase();
-          if (isPrefixInflow && v.startsWith('PCI')) {
+          if (isPrefixOpening && v.startsWith('OB')) {
             const match = v.match(/(\d+)$/);
             if (match) {
               const parsed = parseInt(match[1], 10);
               if (!isNaN(parsed) && parsed > maxSeq) maxSeq = parsed;
             }
-          } else if (!isPrefixInflow && v.startsWith('PC') && !v.startsWith('PCI')) {
+          } else if (isPrefixInflow && v.startsWith('PCI')) {
+            const match = v.match(/(\d+)$/);
+            if (match) {
+              const parsed = parseInt(match[1], 10);
+              if (!isNaN(parsed) && parsed > maxSeq) maxSeq = parsed;
+            }
+          } else if (!isPrefixOpening && !isPrefixInflow && v.startsWith('PC') && !v.startsWith('PCI')) {
             const match = v.match(/(\d+)$/);
             if (match) {
               const parsed = parseInt(match[1], 10);
@@ -6541,9 +6562,16 @@ apiRouter.delete('/api/patty-cash/:id', async (req, res) => {
     if (userSession && ['data entry'].includes((userSession.role || '').toLowerCase())) {
       return res.status(403).json({ message: 'Forbidden: You do not have permission to delete patty cash records' });
     }
+    const existingDoc = await PattyCash.findById(req.params.id);
+    if (!existingDoc) return res.status(404).json({ message: 'Patty cash record not found' });
+    try {
+      const dec = decryptData(existingDoc.data);
+      if ((dec?.type === 'opening' || dec?.isOpeningBalance) && !canManagePattyCashOpeningBalance(userSession)) {
+        return res.status(403).json({ message: 'Forbidden: Only Admin or authorized users can delete Opening Balance' });
+      }
+    } catch (_) { }
 
-    const deletedRecord = await PattyCash.findByIdAndDelete(req.params.id);
-    if (!deletedRecord) return res.status(404).json({ message: 'Patty cash record not found' });
+    await PattyCash.findByIdAndDelete(req.params.id);
     broadcastUpdate('patty-cash', 'delete', { id: req.params.id });
     req._broadcastDone = true;
     res.json({ message: 'Patty cash record deleted' });
@@ -6554,6 +6582,11 @@ apiRouter.delete('/api/patty-cash/:id', async (req, res) => {
 
 apiRouter.put('/api/patty-cash/:id', async (req, res) => {
   try {
+    if (req.body?.type === 'opening' || req.body?.isOpeningBalance) {
+      if (!canManagePattyCashOpeningBalance(req.session?.user)) {
+        return res.status(403).json({ message: 'Forbidden: Only Admin or authorized users can update Opening Balance' });
+      }
+    }
     const encryptedData = encryptData(req.body);
     const updatedRecord = await PattyCash.findByIdAndUpdate(req.params.id, { data: encryptedData }, { returnDocument: 'after' });
     if (!updatedRecord) return res.status(404).json({ message: 'Patty cash record not found' });

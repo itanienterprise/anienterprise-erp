@@ -5282,14 +5282,15 @@ export const generateProductHistoryExcel = (
     }
 };
 
-export const generatePattyCashReportExcel = (records = [], filters = {}, summary = {}) => {
+export const generatePattyCashReportExcel = (records = [], filters = {}, summary = {}, reportMode = 'details') => {
     try {
+        const isShort = reportMode === 'short';
         const rows = [];
 
         // 1. Company Header
         rows.push(['ANI ENTERPRISE']);
         rows.push(['Head Office: Dhaka, Bangladesh | Email: anienterprise051@gmail.com']);
-        rows.push(['PETTY CASH TRANSACTIONS REPORT']);
+        rows.push([isShort ? 'PETTY CASH SHORT REPORT' : 'PETTY CASH TRANSACTIONS REPORT']);
         rows.push([]);
 
         // 2. Metadata & Filters
@@ -5306,19 +5307,120 @@ export const generatePattyCashReportExcel = (records = [], filters = {}, summary
             printDateStr
         ]);
 
+        const openingBal = Number(summary?.openingBalance || 0);
         const totalIn = Number(summary?.totalIn || 0);
         const totalOut = Number(summary?.totalOut || 0);
-        const netBal = totalIn - totalOut;
+        const closingBal = summary?.closingBalance !== undefined ? Number(summary.closingBalance) : (openingBal + totalIn - totalOut);
 
         rows.push([
+            'Opening Balance:',
+            openingBal,
             'Total Cash In:',
             totalIn,
             'Total Cash Out:',
             totalOut,
-            'Net Balance:',
-            netBal
+            'Closing Balance:',
+            closingBal
         ]);
         rows.push([]);
+
+        if (isShort) {
+            const sortAsc = (list) => [...list].sort((a, b) => {
+                const dateA = (a.date || '').split('T')[0];
+                const dateB = (b.date || '').split('T')[0];
+                if (dateA !== dateB) return dateA.localeCompare(dateB);
+                const timeA = new Date(a.createdAt || 0).getTime();
+                const timeB = new Date(b.createdAt || 0).getTime();
+                if (timeA !== timeB && timeA && timeB) return timeA - timeB;
+                return String(a._id || '').localeCompare(String(b._id || ''));
+            });
+
+            const inflowList = sortAsc(records.filter(r => r.type === 'inflow'));
+            const expenseList = sortAsc(records.filter(r => r.type === 'expense'));
+            const transferList = sortAsc(records.filter(r => r.type === 'transfer'));
+
+            const sumIn = inflowList.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+            const sumOut = expenseList.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+            const sumTransfer = transferList.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+
+            const formatHead = (r) => {
+                const party = String(r.partyName || '').trim();
+                const cat = String(r.category || '').trim();
+                const part = String(r.particulars || '').trim();
+                return party || cat || part || '-';
+            };
+
+            const MERGE_MODULES = new Set(['paymentCollection', 'payToCustomer', 'insurancePayment']);
+            const mergeShortRows = (list) => {
+                const result = [];
+                const mergeMap = new Map();
+                list.forEach(r => {
+                    const src = String(r.sourceModule || 'Patty Cash').trim();
+                    const head = formatHead(r);
+                    const amt = Number(r.amount) || 0;
+                    const shouldMerge = MERGE_MODULES.has(r.moduleKey) ||
+                        ['payment collection', 'pay to customer', 'insurance payment'].includes(src.toLowerCase());
+                    if (shouldMerge) {
+                        const key = `${src.toLowerCase()}||${head.toLowerCase()}`;
+                        if (mergeMap.has(key)) {
+                            mergeMap.get(key).amount += amt;
+                        } else {
+                            const row = { source: src, head, amount: amt };
+                            mergeMap.set(key, row);
+                            result.push(row);
+                        }
+                    } else {
+                        result.push({ source: src, head, amount: amt });
+                    }
+                });
+                return result;
+            };
+
+            const mergedDeposits = mergeShortRows(inflowList);
+            const mergedExpenses = mergeShortRows(expenseList);
+
+            // Section 1: Deposits / Cash In first (Banner -> Header -> Rows)
+            rows.push(['DEPOSITS / CASH IN']);
+            rows.push(['SL', 'Source', 'Head', 'Cash In (Tk)']);
+            mergedDeposits.forEach((r, idx) => {
+                rows.push([idx + 1, r.source, r.head, r.amount]);
+            });
+            rows.push(['', '', 'TOTAL DEPOSITS / CASH IN', sumIn]);
+            rows.push([]);
+
+            // Section 2: Expenses / Cash Out second (Banner -> Header -> Rows)
+            rows.push(['EXPENSES / CASH OUT']);
+            rows.push(['SL', 'Source', 'Head', 'Cash Out (Tk)']);
+            mergedExpenses.forEach((r, idx) => {
+                rows.push([idx + 1, r.source, r.head, r.amount]);
+            });
+            rows.push(['', '', 'TOTAL EXPENSES / CASH OUT', sumOut]);
+
+            if (transferList.length > 0) {
+                rows.push([]);
+                rows.push(['FUND TRANSFERS (INTERNAL BANK-TO-BANK)']);
+                rows.push(['SL', 'Source', 'Head', 'Transfer (Tk)']);
+                transferList.forEach((r, idx) => {
+                    rows.push([idx + 1, String(r.sourceModule || 'Fund Transfer').trim(), formatHead(r), Number(r.amount) || 0]);
+                });
+                rows.push(['', '', 'TOTAL FUND TRANSFERS (EXCLUDED FROM NET BALANCE)', sumTransfer]);
+            }
+
+            rows.push([]);
+            rows.push(['', '', 'CLOSING BALANCE (OPENING + CASH IN - CASH OUT)', openingBal + sumIn - sumOut]);
+
+            const wb = XLSX.utils.book_new();
+            const ws = XLSX.utils.aoa_to_sheet(rows);
+            ws['!cols'] = [
+                { wch: 8 },
+                { wch: 24 },
+                { wch: 45 },
+                { wch: 20 }
+            ];
+            XLSX.utils.book_append_sheet(wb, ws, 'Patty Cash Short Report');
+            XLSX.writeFile(wb, `Patty_Cash_Short_Report_${new Date().toISOString().split('T')[0]}.xlsx`);
+            return;
+        }
 
         // 3. Table Header
         rows.push([
@@ -5341,7 +5443,7 @@ export const generatePattyCashReportExcel = (records = [], filters = {}, summary
             'Entry By'
         ]);
 
-        const sortedRecords = [...records].sort((a, b) => {
+        const sortedRecords = records.filter(r => r.type !== 'opening').sort((a, b) => {
             const dateA = (a.date || '').split('T')[0];
             const dateB = (b.date || '').split('T')[0];
             if (dateA !== dateB) {
@@ -5355,24 +5457,25 @@ export const generatePattyCashReportExcel = (records = [], filters = {}, summary
             return String(a._id || '').localeCompare(String(b._id || ''));
         });
 
-        let running = 0;
+        let running = openingBal;
         const balMap = new Map();
         sortedRecords.forEach(r => {
             const amt = Number(r.amount) || 0;
             if (r.type === 'inflow') running += amt;
-            else running -= amt;
+            else if (r.type === 'expense') running -= amt;
             balMap.set(r._id, running);
         });
 
         sortedRecords.forEach((r, idx) => {
             const amt = Number(r.amount) || 0;
             const bal = balMap.get(r._id) ?? 0;
+            const typeLabel = r.type === 'inflow' ? 'Cash In' : r.type === 'transfer' ? 'Transfer' : 'Expense';
             rows.push([
                 idx + 1,
                 r.date ? formatDate(r.date) : '',
                 r.voucherNo || '',
-                r.type === 'inflow' ? 'Cash In' : 'Expense',
-                r.category || '',
+                typeLabel,
+                r.sourceModule ? `${r.category || ''} (${r.sourceModule})` : (r.category || ''),
                 r.partyName || '',
                 r.paymentMode || '',
                 r.bankName || '',
@@ -5395,7 +5498,7 @@ export const generatePattyCashReportExcel = (records = [], filters = {}, summary
             '', '', '', '', '', '', '', '', '', '', '', '',
             totalIn,
             totalOut,
-            netBal,
+            closingBal,
             ''
         ]);
 

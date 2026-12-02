@@ -12185,9 +12185,10 @@ export const generateInsuranceHistoryReportPDF = async ({
     }
 };
 
-export const generatePattyCashReportPDF = async (records = [], filters = {}, summary = {}) => {
+export const generatePattyCashReportPDF = async (records = [], filters = {}, summary = {}, reportMode = 'details') => {
     try {
-        const doc = new jsPDF({ orientation: 'l', unit: 'mm', format: 'a4' });
+        const isShort = reportMode === 'short';
+        const doc = new jsPDF({ orientation: isShort ? 'p' : 'l', unit: 'mm', format: 'a4' });
 
         const pageWidth = doc.internal.pageSize.width;
         const pageHeight = doc.internal.pageSize.height;
@@ -12227,7 +12228,7 @@ export const generatePattyCashReportPDF = async (records = [], filters = {}, sum
         const xPos = margin + 22;
         const headerYPos = margin + 11;
 
-        doc.setFontSize(26);
+        doc.setFontSize(isShort ? 21 : 26);
         if (isFrauncesLoaded) {
             doc.setFont('Fraunces', 'normal');
         } else {
@@ -12267,13 +12268,13 @@ export const generatePattyCashReportPDF = async (records = [], filters = {}, sum
 
         // Report Title Badge (Centered over divider line)
         y += 2;
-        const titleBadgeW = 85;
+        const titleBadgeW = isShort ? 95 : 85;
         doc.setFillColor(249, 115, 22);
         doc.roundedRect((pageWidth / 2) - (titleBadgeW / 2), y, titleBadgeW, 7, 2, 2, 'F');
         doc.setFontSize(11);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(255, 255, 255);
-        doc.text("PETTY CASH REPORT", pageWidth / 2, y + 4.9, { align: 'center' });
+        doc.text(isShort ? "PETTY CASH SHORT REPORT" : "PETTY CASH REPORT", pageWidth / 2, y + 4.9, { align: 'center' });
 
         y += 9;
 
@@ -12286,11 +12287,19 @@ export const generatePattyCashReportPDF = async (records = [], filters = {}, sum
             : `Date: All Time`;
 
         const filterParts = [dateRangeStr];
-        if (filters?.type) {
-            filterParts.push(`Type: ${filters.type === 'inflow' ? 'Cash In' : 'Expense'}`);
+        const sourceList = Array.isArray(filters?.sourceModule) ? filters.sourceModule.filter(Boolean) : (filters?.sourceModule ? [filters.sourceModule] : []);
+        const typeList = Array.isArray(filters?.type) ? filters.type.filter(Boolean) : (filters?.type ? [filters.type] : []);
+        const catList = Array.isArray(filters?.category) ? filters.category.filter(Boolean) : (filters?.category ? [filters.category] : []);
+
+        if (sourceList.length > 0) {
+            filterParts.push(`Source: ${sourceList.join(', ')}`);
         }
-        if (filters?.category) {
-            filterParts.push(`Category: ${filters.category}`);
+        if (typeList.length > 0) {
+            const typeLabels = typeList.map(t => t === 'inflow' ? 'Cash In' : t === 'transfer' ? 'Transfer' : 'Expense');
+            filterParts.push(`Type: ${typeLabels.join(', ')}`);
+        }
+        if (catList.length > 0) {
+            filterParts.push(`Category: ${catList.join(', ')}`);
         }
         const filterText = filterParts.join('   |   ');
 
@@ -12319,58 +12328,274 @@ export const generatePattyCashReportPDF = async (records = [], filters = {}, sum
         doc.setTextColor(100, 116, 139);
         doc.text(`Printed: ${dateStr}`, pageWidth - margin, y + 4.2, { align: 'right' });
 
-        // --- Summary Metric Cards (Cash In, Expense, Net Balance) ---
+        // --- Summary Metric Cards (Opening Balance, Total Cash In, Total Cash Out, Closing Balance) ---
         y += 8;
-        const totalIn = Number(summary?.totalIn || 0);
-        const totalOut = Number(summary?.totalOut || 0);
-        const netBal = totalIn - totalOut;
+        const openingBal = Number(summary?.openingBalance || 0);
+        const totalIn = Number(summary?.totalIn ?? records.filter(r => r.type === 'inflow').reduce((s, r) => s + (parseFloat(r.amount) || 0), 0));
+        const totalOut = Number(summary?.totalOut ?? records.filter(r => r.type === 'expense').reduce((s, r) => s + (parseFloat(r.amount) || 0), 0));
+        const closingBal = summary?.closingBalance !== undefined ? Number(summary.closingBalance) : (openingBal + totalIn - totalOut);
 
-        const boxW = 82;
+        const fmtTk = (val) => {
+            const num = Number(val || 0);
+            const absStr = Math.abs(num).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            return num < 0 ? `-Tk ${absStr}` : `Tk ${absStr}`;
+        };
+
+        const boxW = isShort ? 44.5 : 65;
         const boxH = 13;
-        const boxGap = 8;
-        const totalBoxesW = (boxW * 3) + (boxGap * 2);
+        const boxGap = isShort ? 4 : 5;
+        const totalBoxesW = (boxW * 4) + (boxGap * 3);
         const startX = (pageWidth - totalBoxesW) / 2;
+        const cardLabelSize = isShort ? 6.8 : 7.5;
+        const cardValueSize = isShort ? 8.8 : 10;
 
-        // Box 1: Total Cash In (Green)
-        doc.setFillColor(240, 253, 244);
-        doc.setDrawColor(187, 247, 208);
-        doc.setLineWidth(0.3);
-        doc.roundedRect(startX, y, boxW, boxH, 2, 2, 'FD');
-        doc.setFontSize(7.5);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(22, 101, 52);
-        doc.text("TOTAL CASH IN", startX + (boxW / 2), y + 4.5, { align: 'center' });
-        doc.setFontSize(10);
-        doc.text(`Tk ${totalIn.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, startX + (boxW / 2), y + 10, { align: 'center' });
+        const cards = [
+            {
+                label: 'OPENING BALANCE',
+                value: fmtTk(openingBal),
+                fill: [255, 251, 235],
+                draw: [253, 230, 138],
+                text: [146, 64, 14]
+            },
+            {
+                label: 'TOTAL CASH IN',
+                value: fmtTk(totalIn),
+                fill: [240, 253, 244],
+                draw: [187, 247, 208],
+                text: [22, 101, 52]
+            },
+            {
+                label: 'TOTAL CASH OUT',
+                value: fmtTk(totalOut),
+                fill: [254, 242, 242],
+                draw: [254, 202, 202],
+                text: [153, 27, 27]
+            },
+            {
+                label: 'CLOSING BALANCE',
+                value: fmtTk(closingBal),
+                fill: [239, 246, 255],
+                draw: [191, 219, 254],
+                text: [30, 64, 175]
+            }
+        ];
 
-        // Box 2: Total Cash Out (Expense - Red)
-        const box2X = startX + boxW + boxGap;
-        doc.setFillColor(254, 242, 242);
-        doc.setDrawColor(254, 202, 202);
-        doc.roundedRect(box2X, y, boxW, boxH, 2, 2, 'FD');
-        doc.setFontSize(7.5);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(153, 27, 27);
-        doc.text("TOTAL EXPENSE (CASH OUT)", box2X + (boxW / 2), y + 4.5, { align: 'center' });
-        doc.setFontSize(10);
-        doc.text(`Tk ${totalOut.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, box2X + (boxW / 2), y + 10, { align: 'center' });
-
-        // Box 3: Net Cash Balance (Blue)
-        const box3X = box2X + boxW + boxGap;
-        doc.setFillColor(239, 246, 255);
-        doc.setDrawColor(191, 219, 254);
-        doc.roundedRect(box3X, y, boxW, boxH, 2, 2, 'FD');
-        doc.setFontSize(7.5);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(30, 64, 175);
-        doc.text("NET CASH BALANCE", box3X + (boxW / 2), y + 4.5, { align: 'center' });
-        doc.setFontSize(10);
-        doc.text(`Tk ${netBal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, box3X + (boxW / 2), y + 10, { align: 'center' });
+        cards.forEach((card, i) => {
+            const cx = startX + i * (boxW + boxGap);
+            doc.setFillColor(...card.fill);
+            doc.setDrawColor(...card.draw);
+            doc.setLineWidth(0.3);
+            doc.roundedRect(cx, y, boxW, boxH, 2, 2, 'FD');
+            doc.setFontSize(cardLabelSize);
+            doc.setFont('helvetica', 'bold');
+            doc.setTextColor(...card.text);
+            doc.text(card.label, cx + (boxW / 2), y + 4.5, { align: 'center' });
+            doc.setFontSize(cardValueSize);
+            doc.text(card.value, cx + (boxW / 2), y + 10, { align: 'center' });
+        });
 
         y += boxH + 4;
 
-        // --- Table Data (Sorted by Date & Entry Sequence Ascending) ---
-        const sortedRecords = [...records].sort((a, b) => {
+        // --- Table Data ---
+        if (isShort) {
+            const sortAsc = (list) => [...list].sort((a, b) => {
+                const dateA = (a.date || '').split('T')[0];
+                const dateB = (b.date || '').split('T')[0];
+                if (dateA !== dateB) return dateA.localeCompare(dateB);
+                const timeA = new Date(a.createdAt || 0).getTime();
+                const timeB = new Date(b.createdAt || 0).getTime();
+                if (timeA !== timeB && timeA && timeB) return timeA - timeB;
+                return String(a._id || '').localeCompare(String(b._id || ''));
+            });
+
+            const inflowList = sortAsc(records.filter(r => r.type === 'inflow'));
+            const expenseList = sortAsc(records.filter(r => r.type === 'expense'));
+            const transferList = sortAsc(records.filter(r => r.type === 'transfer'));
+
+            const sumIn = inflowList.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
+            const sumOut = expenseList.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
+            const sumTransfer = transferList.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
+            const fmt = (n) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+            const sanitizePdfText = (str) => String(str || '')
+                .replace(/→/g, 'to')
+                .replace(/⇄/g, '')
+                .replace(/•/g, '-')
+                .trim();
+
+            const formatHead = (r) => {
+                const party = sanitizePdfText(r.partyName);
+                const cat = sanitizePdfText(r.category);
+                const part = sanitizePdfText(r.particulars);
+                return party || cat || part || '-';
+            };
+
+            const MERGE_MODULES = new Set(['paymentCollection', 'payToCustomer', 'insurancePayment']);
+            const mergeShortRows = (list) => {
+                const result = [];
+                const mergeMap = new Map();
+                list.forEach(r => {
+                    const src = String(r.sourceModule || 'Patty Cash').trim();
+                    const head = formatHead(r);
+                    const amt = parseFloat(r.amount) || 0;
+                    const shouldMerge = MERGE_MODULES.has(r.moduleKey) ||
+                        ['payment collection', 'pay to customer', 'insurance payment'].includes(src.toLowerCase());
+                    if (shouldMerge) {
+                        const key = `${src.toLowerCase()}||${head.toLowerCase()}`;
+                        if (mergeMap.has(key)) {
+                            mergeMap.get(key).amount += amt;
+                        } else {
+                            const row = { source: src, head, amount: amt };
+                            mergeMap.set(key, row);
+                            result.push(row);
+                        }
+                    } else {
+                        result.push({ source: src, head, amount: amt });
+                    }
+                });
+                return result;
+            };
+
+            const mergedDeposits = mergeShortRows(inflowList);
+            const mergedExpenses = mergeShortRows(expenseList);
+
+            const shortTableCommon = {
+                theme: 'grid',
+                styles: {
+                    fontSize: 9,
+                    cellPadding: 1.8,
+                    textColor: [0, 0, 0],
+                    lineColor: [0, 0, 0],
+                    lineWidth: 0.1,
+                    valign: 'middle'
+                },
+                headStyles: {
+                    fillColor: [245, 245, 245],
+                    textColor: [0, 0, 0],
+                    fontStyle: 'bold',
+                    fontSize: 9,
+                    halign: 'center',
+                    valign: 'middle',
+                    lineWidth: 0.1
+                },
+                columnStyles: {
+                    0: { cellWidth: 14, halign: 'center', valign: 'middle' },
+                    1: { cellWidth: 46, halign: 'left', valign: 'middle', fontStyle: 'bold' },
+                    2: { cellWidth: 88, halign: 'left', valign: 'middle' },
+                    3: { cellWidth: 42, halign: 'right', valign: 'middle', fontStyle: 'bold' }
+                },
+                margin: { left: margin, right: margin }
+            };
+
+            // Section 1: DEPOSITS / CASH IN (Banner first, then SL | Source | Head | Cash In)
+            const depositRows = mergedDeposits.length > 0
+                ? mergedDeposits.map((r, idx) => [
+                    idx + 1,
+                    r.source,
+                    r.head,
+                    fmt(r.amount)
+                ])
+                : [[{ content: 'No deposit / cash in transactions found.', colSpan: 4, styles: { halign: 'center', textColor: [120, 120, 120], fontStyle: 'italic' } }]];
+
+            autoTable(doc, {
+                ...shortTableCommon,
+                startY: y,
+                head: [
+                    [{
+                        content: 'DEPOSITS / CASH IN',
+                        colSpan: 4,
+                        styles: { fillColor: [220, 252, 231], textColor: [22, 101, 52], fontStyle: 'bold', halign: 'left', fontSize: 9.5 }
+                    }],
+                    ['SL', 'Source', 'Head', 'Cash In (Tk)']
+                ],
+                body: depositRows,
+                foot: [[
+                    { content: 'TOTAL DEPOSITS / CASH IN', colSpan: 3, styles: { halign: 'right', fontStyle: 'bold', fillColor: [240, 253, 244], textColor: [22, 101, 52] } },
+                    { content: fmt(sumIn), styles: { halign: 'right', fontStyle: 'bold', fillColor: [240, 253, 244], textColor: [22, 101, 52] } }
+                ]],
+                showFoot: 'lastPage'
+            });
+
+            // Section 2: EXPENSES / CASH OUT (Banner first, then SL | Source | Head | Cash Out)
+            const expenseRows = mergedExpenses.length > 0
+                ? mergedExpenses.map((r, idx) => [
+                    idx + 1,
+                    r.source,
+                    r.head,
+                    fmt(r.amount)
+                ])
+                : [[{ content: 'No expense / cash out transactions found.', colSpan: 4, styles: { halign: 'center', textColor: [120, 120, 120], fontStyle: 'italic' } }]];
+
+            autoTable(doc, {
+                ...shortTableCommon,
+                startY: doc.lastAutoTable.finalY + 5,
+                head: [
+                    [{
+                        content: 'EXPENSES / CASH OUT',
+                        colSpan: 4,
+                        styles: { fillColor: [254, 226, 226], textColor: [153, 27, 27], fontStyle: 'bold', halign: 'left', fontSize: 9.5 }
+                    }],
+                    ['SL', 'Source', 'Head', 'Cash Out (Tk)']
+                ],
+                body: expenseRows,
+                foot: [[
+                    { content: 'TOTAL EXPENSES / CASH OUT', colSpan: 3, styles: { halign: 'right', fontStyle: 'bold', fillColor: [254, 242, 242], textColor: [153, 27, 27] } },
+                    { content: fmt(sumOut), styles: { halign: 'right', fontStyle: 'bold', fillColor: [254, 242, 242], textColor: [153, 27, 27] } }
+                ]],
+                showFoot: 'lastPage'
+            });
+
+            // Section 3: Internal Fund Transfers (if any)
+            if (transferList.length > 0) {
+                const transferRows = transferList.map((r, idx) => [
+                    idx + 1,
+                    String(r.sourceModule || 'Fund Transfer').trim(),
+                    formatHead(r),
+                    fmt(parseFloat(r.amount) || 0)
+                ]);
+                autoTable(doc, {
+                    ...shortTableCommon,
+                    startY: doc.lastAutoTable.finalY + 5,
+                    head: [
+                        [{
+                            content: 'FUND TRANSFERS (INTERNAL BANK-TO-BANK)',
+                            colSpan: 4,
+                            styles: { fillColor: [224, 231, 255], textColor: [55, 48, 163], fontStyle: 'bold', halign: 'left', fontSize: 9.5 }
+                        }],
+                        ['SL', 'Source', 'Head', 'Transfer (Tk)']
+                    ],
+                    body: transferRows,
+                    foot: [[
+                        { content: 'TOTAL FUND TRANSFERS (EXCLUDED FROM NET BALANCE)', colSpan: 3, styles: { halign: 'right', fontStyle: 'bold', fillColor: [238, 242, 255], textColor: [55, 48, 163] } },
+                        { content: fmt(sumTransfer), styles: { halign: 'right', fontStyle: 'bold', fillColor: [238, 242, 255], textColor: [55, 48, 163] } }
+                    ]],
+                    showFoot: 'lastPage'
+                });
+            }
+
+            // Closing Balance Summary Bar
+            autoTable(doc, {
+                startY: doc.lastAutoTable.finalY + 4,
+                theme: 'grid',
+                body: [[
+                    { content: 'CLOSING BALANCE (OPENING + CASH IN - CASH OUT)', styles: { halign: 'right', fontStyle: 'bold', fontSize: 9.5, textColor: [30, 64, 175], fillColor: [239, 246, 255] } },
+                    { content: fmtTk(openingBal + sumIn - sumOut), styles: { halign: 'right', fontStyle: 'bold', fontSize: 10, textColor: [30, 64, 175], fillColor: [239, 246, 255] } }
+                ]],
+                styles: {
+                    cellPadding: 2.2,
+                    lineColor: [0, 0, 0],
+                    lineWidth: 0.1,
+                    valign: 'middle'
+                },
+                columnStyles: {
+                    0: { cellWidth: 148 },
+                    1: { cellWidth: 42 }
+                },
+                margin: { left: margin, right: margin }
+            });
+        } else {
+        // --- Details Table Data (Sorted by Date & Entry Sequence Ascending) ---
+        const sortedRecords = records.filter(r => r.type !== 'opening').sort((a, b) => {
             const dateA = (a.date || '').split('T')[0];
             const dateB = (b.date || '').split('T')[0];
             if (dateA !== dateB) {
@@ -12384,23 +12609,28 @@ export const generatePattyCashReportPDF = async (records = [], filters = {}, sum
             return String(a._id || '').localeCompare(String(b._id || ''));
         });
 
-        let runningBal = 0;
+        let runningBal = openingBal;
         let sumIn = 0;
         let sumOut = 0;
 
         const tableRows = sortedRecords.map((r, idx) => {
             const amt = parseFloat(r.amount) || 0;
             const isInflow = r.type === 'inflow';
+            const isTransfer = r.type === 'transfer';
             if (isInflow) {
                 sumIn += amt;
                 runningBal += amt;
-            } else {
+            } else if (!isTransfer) {
                 sumOut += amt;
                 runningBal -= amt;
             }
 
-            const typeLabel = isInflow ? 'Cash In' : 'Expense';
-            const payeeDetails = [r.partyName, r.particulars].filter(Boolean).join(' - ') || '-';
+            const typeLabel = isInflow ? 'Cash In' : isTransfer ? 'Transfer' : 'Expense';
+            const particularsText = String(r.particulars || '-')
+                .replace(/→/g, 'to')
+                .replace(/⇄/g, '')
+                .replace(/•/g, '-')
+                .trim();
             const bankDetails = r.bankName ? `${r.bankName}${r.branch ? ` (${r.branch})` : ''}${r.accountNo ? ` - ${r.accountNo}` : ''}` : '-';
 
             return [
@@ -12408,25 +12638,24 @@ export const generatePattyCashReportPDF = async (records = [], filters = {}, sum
                 formatDate(r.date),
                 String(r.voucherNo || '-').trim(),
                 typeLabel,
-                String(r.category || '-').trim(),
-                payeeDetails,
+                particularsText,
                 String(r.paymentMode || 'Cash').trim(),
                 bankDetails,
                 isInflow ? amt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-',
-                !isInflow ? amt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-',
+                !isInflow && !isTransfer ? amt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : (isTransfer ? `T: ${amt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '-'),
                 runningBal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
             ];
         });
 
         const tableHeaders = [
-            ['SL', 'Date', 'Voucher No', 'Type', 'Category Head', 'Payee / Particulars', 'Method', 'Bank / Account', 'Cash In (Tk)', 'Cash Out (Tk)', 'Balance (Tk)']
+            ['SL', 'Date', 'Voucher No', 'Type', 'Particulars', 'Method', 'Bank / Account', 'Cash In (Tk)', 'Cash Out (Tk)', 'Balance (Tk)']
         ];
 
         const footerRow = [
-            { content: 'TOTAL SUMMARY', colSpan: 8, styles: { halign: 'right', fontStyle: 'bold' } },
+            { content: 'TOTAL SUMMARY', colSpan: 7, styles: { halign: 'right', fontStyle: 'bold' } },
             { content: sumIn.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold' } },
             { content: sumOut.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold' } },
-            { content: (sumIn - sumOut).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold' } }
+            { content: (openingBal + sumIn - sumOut).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold' } }
         ];
 
         autoTable(doc, {
@@ -12465,16 +12694,16 @@ export const generatePattyCashReportPDF = async (records = [], filters = {}, sum
                 1: { cellWidth: 20, halign: 'center', valign: 'middle' },
                 2: { cellWidth: 22, halign: 'center', valign: 'middle', fontStyle: 'bold' },
                 3: { cellWidth: 16, halign: 'center', valign: 'middle' },
-                4: { cellWidth: 55, halign: 'left', valign: 'middle' }, // Category Head in one line
-                5: { cellWidth: 39, halign: 'left', valign: 'middle' },
-                6: { cellWidth: 14, halign: 'center', valign: 'middle' },
-                7: { cellWidth: 35, halign: 'left', valign: 'middle' },
+                4: { cellWidth: 84, halign: 'left', valign: 'middle' }, // Particulars
+                5: { cellWidth: 14, halign: 'center', valign: 'middle' },
+                6: { cellWidth: 45, halign: 'left', valign: 'middle' }, // Bank / Account
+                7: { cellWidth: 24, halign: 'right', valign: 'middle', fontStyle: 'bold' },
                 8: { cellWidth: 24, halign: 'right', valign: 'middle', fontStyle: 'bold' },
-                9: { cellWidth: 24, halign: 'right', valign: 'middle', fontStyle: 'bold' },
-                10: { cellWidth: 24, halign: 'right', valign: 'middle', fontStyle: 'bold' }
+                9: { cellWidth: 24, halign: 'right', valign: 'middle', fontStyle: 'bold' }
             },
             margin: { left: margin, right: margin }
         });
+        }
 
         // --- Signatures at Bottom (Positioned cleanly below table) ---
         let sigY = doc.lastAutoTable.finalY + 12;
@@ -12483,7 +12712,7 @@ export const generatePattyCashReportPDF = async (records = [], filters = {}, sum
             sigY = margin + 18;
         }
 
-        const sigWidth = 45;
+        const sigWidth = isShort ? 40 : 45;
 
         doc.setDrawColor(0);
         doc.setLineWidth(0.5);
@@ -12507,11 +12736,11 @@ export const generatePattyCashReportPDF = async (records = [], filters = {}, sum
             doc.setFont('helvetica', 'normal');
             doc.setFontSize(8);
             doc.setTextColor(100);
-            doc.text('M/S ANI ENTERPRISE - PETTY CASH REPORT', margin, pageHeight - 5);
+            doc.text(isShort ? 'M/S ANI ENTERPRISE - PETTY CASH SHORT REPORT' : 'M/S ANI ENTERPRISE - PETTY CASH REPORT', margin, pageHeight - 5);
             doc.text(`Page ${i} of ${pageCount}`, pageWidth - margin, pageHeight - 5, { align: 'right' });
         }
 
-        openPdfDocument(doc, `Petty_Cash_Report`);
+        openPdfDocument(doc, isShort ? `Petty_Cash_Short_Report` : `Petty_Cash_Report`);
     } catch (err) {
         console.error("Error generating Patty Cash PDF report:", err);
         alert("Failed to generate PDF report: " + err.message);

@@ -475,7 +475,7 @@ const CustomDatePicker = ({
                                 today.getDate() === d;
 
                             let isSelected = false;
-                            if (value && value.includes('-')) {
+                            if (value && typeof value === 'string' && value.includes('-')) {
                                 const [vY, vM, vD] = value.split('-').map(Number);
                                 isSelected = vY === viewDate.getFullYear() &&
                                     vM === (viewDate.getMonth() + 1) &&

@@ -276,6 +276,7 @@ export const MODULES_LIST = [
         key: 'pattyCash',
         label: 'Patty Cash',
         specialLabels: [
+            { key: 'openingBalance', label: 'Set Opening Balance' },
             { key: 'showEntryBy', label: 'Entry By' }
         ]
     },
@@ -542,14 +543,15 @@ export const hasPermission = (currentUser, moduleName, action = 'view') => {
 
     // Special check for openingBalance activation permission
     if (checkAction === 'openingBalance') {
+        const isBankScope = moduleName === 'bank' || moduleName === 'bankStatement';
         if (currentUser.permissions) {
             if (currentUser.permissions[moduleName] && currentUser.permissions[moduleName].openingBalance !== undefined) {
                 return !!currentUser.permissions[moduleName].openingBalance;
             }
-            if (currentUser.permissions.bank && currentUser.permissions.bank.openingBalance !== undefined) {
+            if (isBankScope && currentUser.permissions.bank && currentUser.permissions.bank.openingBalance !== undefined) {
                 return !!currentUser.permissions.bank.openingBalance;
             }
-            if (currentUser.permissions.bankStatement && currentUser.permissions.bankStatement.openingBalance !== undefined) {
+            if (isBankScope && currentUser.permissions.bankStatement && currentUser.permissions.bankStatement.openingBalance !== undefined) {
                 return !!currentUser.permissions.bankStatement.openingBalance;
             }
         }
@@ -557,7 +559,10 @@ export const hasPermission = (currentUser, moduleName, action = 'view') => {
         if (defaults[moduleName] && defaults[moduleName].openingBalance !== undefined) {
             return !!defaults[moduleName].openingBalance;
         }
-        return !!(defaults.bank?.openingBalance || defaults.bankStatement?.openingBalance);
+        if (isBankScope) {
+            return !!(defaults.bank?.openingBalance || defaults.bankStatement?.openingBalance);
+        }
+        return false;
     }
 
     // Special alias check for showPrice <-> showRate
