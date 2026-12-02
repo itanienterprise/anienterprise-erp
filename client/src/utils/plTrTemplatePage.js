@@ -364,24 +364,23 @@ const drawConsignmentNoteFields = (doc, record, pageX, pageY, pageWidth, pageHei
         }
 
         let bagTypes = [];
+        const addBagTypes = (raw) => {
+            String(raw || '')
+                .split(/[,/]/)
+                .forEach(t => {
+                    const trimmed = t.trim().toUpperCase();
+                    if (trimmed && !bagTypes.includes(trimmed)) {
+                        bagTypes.push(trimmed);
+                    }
+                });
+        };
         if (Array.isArray(record?.productsList) && record.productsList.length > 0) {
             record.productsList.forEach(prod => {
-                if (prod.packingType) {
-                    prod.packingType.split(',').forEach(t => {
-                        const trimmed = t.trim().toUpperCase();
-                        if (trimmed && !bagTypes.includes(trimmed)) {
-                            bagTypes.push(trimmed);
-                        }
-                    });
-                }
+                if (prod.packingType) addBagTypes(prod.packingType);
             });
         }
         if (bagTypes.length === 0) {
-            const rawBagType = String(record?.packingType || '').trim().toUpperCase();
-            bagTypes = rawBagType
-                .split(',')
-                .map(t => t.trim())
-                .filter(Boolean);
+            addBagTypes(record?.packingType);
         }
 
         if (totalBags > 0 || bagTypes.length > 0) {
