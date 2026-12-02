@@ -1517,18 +1517,17 @@ const OrderManagement = ({
                         const bBrand = norm(b.brand);
                         if (bBrand !== cleanTargetBrand) return;
                     }
-                    const inHouse = safeParse(b.inHouseQuantity);
-                    const closing = safeParse(b.closingQuantity);
-                    const saleable = safeParse(b.saleableQuantity);
-                    const q = Math.max(inHouse, closing, saleable);
+                    const saleable = b.saleableQuantity !== undefined
+                        ? safeParse(b.saleableQuantity)
+                        : (safeParse(b.inHouseQuantity) - safeParse(b.orderQuantity));
 
                     const key = bLc.toLowerCase();
-                    lcStockTotals.set(key, (lcStockTotals.get(key) || 0) + q);
+                    lcStockTotals.set(key, (lcStockTotals.get(key) || 0) + saleable);
                 });
 
                 const inStockLcs = new Set();
                 lcStockTotals.forEach((totalQty, key) => {
-                    if (totalQty > 0 || Math.round(totalQty) > 0) inStockLcs.add(key);
+                    if (Math.round(totalQty) > 0) inStockLcs.add(key);
                 });
 
                 filtered = filtered.filter(lc => {
@@ -4189,6 +4188,11 @@ const OrderManagement = ({
                                         grp.brandList.forEach(b => {
                                             const bBrand = norm(b.brand);
                                             if (bBrand !== bName) return;
+
+                                            const salQty = b.saleableQuantity !== undefined
+                                                ? (parseFloat(b.saleableQuantity) || 0)
+                                                : ((parseFloat(b.inHouseQuantity) || 0) - (parseFloat(b.orderQuantity) || 0));
+                                            if (Math.round(salQty) === 0) return;
 
                                             const bLc = (b.lcNo || '').trim().toLowerCase();
                                             if (bLc && bLc !== '—' && selectedBrandLcs.has(`${bBrand}:::${bLc}`)) return;
