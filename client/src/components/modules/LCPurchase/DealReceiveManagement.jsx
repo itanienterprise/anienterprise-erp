@@ -378,6 +378,7 @@ const DealReceiveManagement = ({ currentUser, addNotification, refreshPendingInd
 
     // Records list state
     const [records, setRecords] = useState([]);
+    const [recordsLoaded, setRecordsLoaded] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const [currentPage, setCurrentPage] = useState(1);
     const [pageSize, setPageSize] = useState('all');
@@ -438,29 +439,25 @@ const DealReceiveManagement = ({ currentUser, addNotification, refreshPendingInd
     // Load initial dependencies
     const loadDependencies = async () => {
         try {
+            const ts = Date.now();
             const [dealsRes, supRes, prodRes, cogsRes, stocksRes] = await Promise.all([
-                queryClient.fetchQuery({
-                    queryKey: ['lc-purchases'],
-                    queryFn: () => axios.get(`${API_BASE_URL}/api/lc-purchases`).then(r => Array.isArray(r.data) ? r.data : []).catch(() => [])
-                }),
+                axios.get(`${API_BASE_URL}/api/lc-purchases?_t=${ts}`).then(r => Array.isArray(r.data) ? r.data : []).catch(() => []),
                 queryClient.fetchQuery({
                     queryKey: ['suppliers'],
-                    queryFn: () => axios.get(`${API_BASE_URL}/api/suppliers`).then(r => Array.isArray(r.data) ? r.data : []).catch(() => [])
+                    queryFn: () => axios.get(`${API_BASE_URL}/api/suppliers?_t=${ts}`).then(r => Array.isArray(r.data) ? r.data : []).catch(() => [])
                 }),
                 queryClient.fetchQuery({
                     queryKey: ['products'],
-                    queryFn: () => axios.get(`${API_BASE_URL}/api/products`).then(r => Array.isArray(r.data) ? r.data : []).catch(() => [])
+                    queryFn: () => axios.get(`${API_BASE_URL}/api/products?_t=${ts}`).then(r => Array.isArray(r.data) ? r.data : []).catch(() => [])
                 }),
-                queryClient.fetchQuery({
-                    queryKey: ['cost-of-goods'],
-                    queryFn: () => axios.get(`${API_BASE_URL}/api/cost-of-goods`).then(r => Array.isArray(r.data) ? r.data : []).catch(() => [])
-                }),
-                queryClient.fetchQuery({
-                    queryKey: ['stock'],
-                    queryFn: () => axios.get(`${API_BASE_URL}/api/stock`).then(r => Array.isArray(r.data) ? r.data : []).catch(() => [])
-                })
+                axios.get(`${API_BASE_URL}/api/cost-of-goods?_t=${ts}`).then(r => Array.isArray(r.data) ? r.data : []).catch(() => []),
+                axios.get(`${API_BASE_URL}/api/stock?_t=${ts}`).then(r => Array.isArray(r.data) ? r.data : []).catch(() => [])
             ]);
-            if (Array.isArray(dealsRes)) setDealsList(dealsRes);
+            if (Array.isArray(dealsRes)) {
+                setDealsList(dealsRes);
+                queryClient.setQueryData(['lc-purchases'], dealsRes);
+                queryClient.setQueryData(['lcPurchases'], dealsRes);
+            }
             if (Array.isArray(supRes)) setSuppliersList(supRes);
             if (Array.isArray(prodRes)) setProductsList(prodRes);
             if (Array.isArray(cogsRes)) setCogsList(cogsRes);
@@ -471,24 +468,20 @@ const DealReceiveManagement = ({ currentUser, addNotification, refreshPendingInd
     };
 
     // Fetch deal receive records
-    const fetchRecords = async () => {
-        setIsLoading(true);
+    const fetchRecords = async (silent = false) => {
+        if (!silent) setIsLoading(true);
         try {
+            const ts = Date.now();
             const [res, cogsRes, stocksRes] = await Promise.all([
-                queryClient.fetchQuery({
-                    queryKey: ['deal-receives'],
-                    queryFn: () => axios.get(`${API_BASE_URL}/api/deal-receives`).then(r => Array.isArray(r.data) ? r.data : [])
-                }),
-                queryClient.fetchQuery({
-                    queryKey: ['cost-of-goods'],
-                    queryFn: () => axios.get(`${API_BASE_URL}/api/cost-of-goods`).then(r => Array.isArray(r.data) ? r.data : []).catch(() => [])
-                }),
-                queryClient.fetchQuery({
-                    queryKey: ['stock'],
-                    queryFn: () => axios.get(`${API_BASE_URL}/api/stock`).then(r => Array.isArray(r.data) ? r.data : []).catch(() => [])
-                })
+                axios.get(`${API_BASE_URL}/api/deal-receives?_t=${ts}`).then(r => Array.isArray(r.data) ? r.data : []),
+                axios.get(`${API_BASE_URL}/api/cost-of-goods?_t=${ts}`).then(r => Array.isArray(r.data) ? r.data : []).catch(() => []),
+                axios.get(`${API_BASE_URL}/api/stock?_t=${ts}`).then(r => Array.isArray(r.data) ? r.data : []).catch(() => [])
             ]);
-            setRecords(Array.isArray(res) ? res : []);
+            const safeRes = Array.isArray(res) ? res : [];
+            setRecords(safeRes);
+            setRecordsLoaded(true);
+            queryClient.setQueryData(['deal-receives'], safeRes);
+            queryClient.setQueryData(['dealReceives'], safeRes);
             if (Array.isArray(cogsRes)) setCogsList(cogsRes);
             if (Array.isArray(stocksRes)) setStocksList(stocksRes);
         } catch (err) {
@@ -497,7 +490,7 @@ const DealReceiveManagement = ({ currentUser, addNotification, refreshPendingInd
                 addNotification('Failed to load Deal Receive records', 'error');
             }
         } finally {
-            setIsLoading(false);
+            if (!silent) setIsLoading(false);
         }
     };
 
@@ -513,8 +506,9 @@ const DealReceiveManagement = ({ currentUser, addNotification, refreshPendingInd
                 queryClient.invalidateQueries({ queryKey: ['cost-of-goods'] });
                 queryClient.invalidateQueries({ queryKey: ['costOfGoods'] });
                 queryClient.invalidateQueries({ queryKey: ['stock'] });
+                queryClient.invalidateQueries({ queryKey: ['lc-purchases'] });
                 queryClient.invalidateQueries({ queryKey: ['lcPurchases'] });
-                fetchRecords();
+                fetchRecords(true);
                 loadDependencies();
             }
         };
@@ -610,13 +604,33 @@ const DealReceiveManagement = ({ currentUser, addNotification, refreshPendingInd
         });
     };
 
+    // Compute live received quantity (Trucks or KG) for a Purchase Deal directly from Deal Receive records
+    const getLiveReceivedQty = (deal) => {
+        if (!deal) return 0;
+        if (!recordsLoaded) return parseFloat(deal.receivedQty) || 0;
+        const dealIdStr = String(deal._id || '').trim();
+        const cleanDealPid = String(deal.purchaseId || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+        const matching = (records || []).filter(r => {
+            const rRef = String(r.dealRefId || '').trim();
+            const rPid = String(r.purchaseId || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+            return (dealIdStr && rRef && rRef === dealIdStr) || (cleanDealPid && rPid && rPid === cleanDealPid);
+        });
+        if ((deal.uom || '').toLowerCase() === 'truck') {
+            return matching.reduce((sum, r) => {
+                const tCount = parseFloat(r.trucks) || (Array.isArray(r.truckNumbers) && r.truckNumbers.length ? r.truckNumbers.length : 1);
+                return sum + tCount;
+            }, 0);
+        }
+        return matching.reduce((sum, r) => sum + (parseFloat(r.quantity || r.receiveQty) || 0), 0);
+    };
+
     // Filter deals for Deal dropdown (hide deals with 0 remaining unless already selected)
     const filteredDeals = useMemo(() => {
         const query = dealSearchQuery.trim().toLowerCase();
         return dealsList.filter(d => {
             const cleanPId = String(d.purchaseId || '').replace(/-/g, '');
             const pQty = parseFloat(d.qty) || 0;
-            const rQty = parseFloat(d.receivedQty) || 0;
+            const rQty = getLiveReceivedQty(d);
             const remaining = pQty - rQty;
 
             // If remaining is 0 or less, do not show in dropdown (unless currently selected in form)
@@ -634,7 +648,7 @@ const DealReceiveManagement = ({ currentUser, addNotification, refreshPendingInd
             const br = String(d.brand || '').toLowerCase();
             return pId.includes(query) || exp.includes(query) || sup.includes(query) || prod.includes(query) || br.includes(query);
         });
-    }, [dealsList, dealSearchQuery, formData.purchaseId]);
+    }, [dealsList, records, recordsLoaded, dealSearchQuery, formData.purchaseId]);
 
     // Handle Deal selection in form
     const handleDealSelect = (deal) => {
@@ -952,6 +966,8 @@ const DealReceiveManagement = ({ currentUser, addNotification, refreshPendingInd
 
     const handleOpenAddForm = () => {
         resetForm();
+        fetchRecords(true);
+        loadDependencies();
         setShowForm(true);
     };
 
@@ -978,20 +994,31 @@ const DealReceiveManagement = ({ currentUser, addNotification, refreshPendingInd
     // Sync deal quantities after save or delete
     const syncDealQuantities = async (targetDealRefId, targetPurchaseId) => {
         try {
-            const deal = dealsList.find(d =>
-                d._id === targetDealRefId ||
-                String(d.purchaseId || '').replace(/-/g, '') === String(targetPurchaseId || '').replace(/-/g, '')
+            const ts = Date.now();
+            const cleanTargetPId = String(targetPurchaseId || '').replace(/-/g, '').trim().toLowerCase();
+            let deal = dealsList.find(d =>
+                (targetDealRefId && String(d._id || '') === String(targetDealRefId)) ||
+                (cleanTargetPId && String(d.purchaseId || '').replace(/-/g, '').trim().toLowerCase() === cleanTargetPId)
             );
+            if (!deal) {
+                const dRes = await axios.get(`${API_BASE_URL}/api/lc-purchases?_t=${ts}`);
+                const freshDeals = Array.isArray(dRes.data) ? dRes.data : [];
+                deal = freshDeals.find(d =>
+                    (targetDealRefId && String(d._id || '') === String(targetDealRefId)) ||
+                    (cleanTargetPId && String(d.purchaseId || '').replace(/-/g, '').trim().toLowerCase() === cleanTargetPId)
+                );
+            }
             if (!deal) return;
 
-            const rRes = await axios.get(`${API_BASE_URL}/api/deal-receives`);
+            const rRes = await axios.get(`${API_BASE_URL}/api/deal-receives?_t=${ts}`);
             const allReceives = Array.isArray(rRes.data) ? rRes.data : [];
-            const cleanPId = String(deal.purchaseId || '').replace(/-/g, '');
+            const cleanPId = String(deal.purchaseId || '').replace(/-/g, '').trim().toLowerCase();
             const matchingReceives = allReceives.filter(r =>
-                r.dealRefId === deal._id || String(r.purchaseId || '').replace(/-/g, '') === cleanPId
+                (deal._id && String(r.dealRefId || '') === String(deal._id)) ||
+                (cleanPId && String(r.purchaseId || '').replace(/-/g, '').trim().toLowerCase() === cleanPId)
             );
 
-            const isTruckDeal = deal.uom === 'Truck';
+            const isTruckDeal = (deal.uom || '').toLowerCase() === 'truck';
             const totalReceived = matchingReceives.reduce((sum, r) => {
                 if (isTruckDeal) {
                     const count = parseFloat(r.trucks) || (Array.isArray(r.truckNumbers) && r.truckNumbers.length ? r.truckNumbers.length : 1);
@@ -1008,6 +1035,7 @@ const DealReceiveManagement = ({ currentUser, addNotification, refreshPendingInd
                 remainingQty: remaining
             });
             queryClient.invalidateQueries({ queryKey: ['lc-purchases'] });
+            queryClient.invalidateQueries({ queryKey: ['lcPurchases'] });
         } catch (err) {
             console.error('Error syncing deal quantities:', err);
         }
@@ -1092,12 +1120,13 @@ const DealReceiveManagement = ({ currentUser, addNotification, refreshPendingInd
             queryClient.invalidateQueries({ queryKey: ['cost-of-goods'] });
             queryClient.invalidateQueries({ queryKey: ['costOfGoods'] });
             queryClient.invalidateQueries({ queryKey: ['stock'] });
+            queryClient.invalidateQueries({ queryKey: ['lc-purchases'] });
             queryClient.invalidateQueries({ queryKey: ['lcPurchases'] });
             window.dispatchEvent(new CustomEvent('erp_data_updated', { detail: { module: 'deal-receives', action: editingId ? 'update' : 'create' } }));
 
             setShowForm(false);
             resetForm();
-            fetchRecords();
+            fetchRecords(true);
             loadDependencies();
         } catch (err) {
             console.error('Error saving Deal Receive:', err);
@@ -1132,7 +1161,13 @@ const DealReceiveManagement = ({ currentUser, addNotification, refreshPendingInd
                 await syncDealQuantities(item.dealRefId, item.purchaseId);
             }
 
-            fetchRecords();
+            queryClient.invalidateQueries({ queryKey: ['deal-receives'] });
+            queryClient.invalidateQueries({ queryKey: ['dealReceives'] });
+            queryClient.invalidateQueries({ queryKey: ['lc-purchases'] });
+            queryClient.invalidateQueries({ queryKey: ['lcPurchases'] });
+            window.dispatchEvent(new CustomEvent('erp_data_updated', { detail: { module: 'deal-receives', action: 'delete' } }));
+
+            fetchRecords(true);
             loadDependencies();
         } catch (err) {
             console.error('Error deleting Deal Receive:', err);
@@ -1438,6 +1473,8 @@ const DealReceiveManagement = ({ currentUser, addNotification, refreshPendingInd
                                             setDealDropdownOpen(true);
                                             setDealSearchQuery('');
                                             setHighlightedDealIndex(-1);
+                                            fetchRecords(true);
+                                            loadDependencies();
                                         }}
                                         onKeyDown={handleDealKeyDown}
                                         autoComplete="off"
@@ -1452,9 +1489,9 @@ const DealReceiveManagement = ({ currentUser, addNotification, refreshPendingInd
                                             filteredDeals.map((deal, idx) => {
                                                 const cleanPId = String(deal.purchaseId || '').replace(/-/g, '');
                                                 const pQty = parseFloat(deal.qty) || 0;
-                                                const rQty = parseFloat(deal.receivedQty) || 0;
+                                                const rQty = getLiveReceivedQty(deal);
                                                 const remaining = Math.max(0, pQty - rQty);
-                                                const uLabel = deal.uom === 'Truck' ? 'Trucks' : 'KG';
+                                                const uLabel = (deal.uom || '').toLowerCase() === 'truck' ? 'Trucks' : 'KG';
 
                                                 return (
                                                     <button

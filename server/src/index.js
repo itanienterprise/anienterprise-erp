@@ -525,7 +525,7 @@ const BankDollarRate = require('./models/BankDollarRate');
 const { encryptData, decryptData, decryptRecordWithUnwrap } = require('./utils/encryption');
 const { updateBrandAcrossAllCollections } = require('./services/brandCascadeService');
 const { cascadeIpUpdate, cascadeProductUpdate, cascadeProductIpNameUpdate } = require('./services/ipCascadeService');
-const { cascadePurchaseDealUpdate, cascadeDealReceiveUpdate, cascadeCostOfGoodsUpdate, cascadeStockUpdate, syncAllPurchaseDealCascades } = require('./services/purchaseDealCascadeService');
+const { cascadePurchaseDealUpdate, cascadeDealReceiveUpdate, cascadeCostOfGoodsUpdate, cascadeStockUpdate, syncDealQuantitiesForDeal, syncAllPurchaseDealCascades } = require('./services/purchaseDealCascadeService');
 const { syncSaleOnSave, syncSaleOnDelete, repairAllCustomerSalesHistory } = require('./services/customerSyncService');
 const { repairCorruptedGarlicProducts } = require('./services/productHealService');
 const { scrapeBankWebsites, matchBankToRate, BANK_REGISTRY, extractCircularDate } = require('./services/bankExchangeRateScraper');
@@ -5494,10 +5494,33 @@ apiRouter.post('/api/purchase-deals/sync-cascades', async (req, res) => {
 
 apiRouter.delete('/api/deal-receives/:id', async (req, res) => {
   try {
+    let oldData = null;
+    try {
+      const existingDoc = await DealReceive.findById(req.params.id);
+      if (existingDoc && existingDoc.data) {
+        oldData = decryptRecordWithUnwrap(existingDoc.data);
+      }
+    } catch (e) {
+      console.warn('Error reading DealReceive before delete:', e.message);
+    }
+
     await DealReceive.findByIdAndDelete(req.params.id);
     invalidateMemoryCache('deal-receives');
     broadcastUpdate('deal-receives', 'delete', { _id: req.params.id });
     req._broadcastDone = true;
+
+    if (oldData && (oldData.dealRefId || oldData.purchaseId)) {
+      try {
+        const dealUpdated = await syncDealQuantitiesForDeal(oldData.dealRefId, oldData.purchaseId);
+        if (dealUpdated) {
+          invalidateMemoryCache('lc-purchases');
+          broadcastUpdate('lc-purchases', 'update', { reason: 'deal_receive_delete_sync' });
+        }
+      } catch (syncErr) {
+        console.error('Error syncing purchase deal quantities on deal-receive delete:', syncErr);
+      }
+    }
+
     res.json({ message: 'Deal Receive deleted' });
   } catch (err) {
     res.status(500).json({ message: err.message });

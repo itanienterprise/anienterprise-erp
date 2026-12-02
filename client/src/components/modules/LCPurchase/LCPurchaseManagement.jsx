@@ -778,7 +778,7 @@ const LCPurchaseManagement = ({ currentUser, addNotification, refreshPendingIndi
             const purchaseRate = parseFloat(formData.rate) || 0;
 
             if (editingRecord) {
-                const receivedQty = parseFloat(editingRecord.receivedQty) || 0;
+                const receivedQty = getLiveReceivedQty(editingRecord);
                 const remainingQty = Math.max(0, purchaseQty - receivedQty);
                 const pId = (editingRecord.purchaseId || '').replace(/-/g, '');
                 const payload = {
@@ -854,7 +854,7 @@ const LCPurchaseManagement = ({ currentUser, addNotification, refreshPendingIndi
         } catch (err) {
             console.error('Error saving Purchase Deal entry:', err);
             if (editingRecord) {
-                const receivedQty = parseFloat(editingRecord.receivedQty) || 0;
+                const receivedQty = getLiveReceivedQty(editingRecord);
                 const pId = (editingRecord.purchaseId || '').replace(/-/g, '');
                 const fallbackRecord = {
                     ...editingRecord,
