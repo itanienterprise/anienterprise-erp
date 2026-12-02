@@ -300,6 +300,7 @@ export const MODULES_LIST = [
         specialLabels: [
             { key: 'special', label: 'Add Bill' },
             { key: 'specialEdit', label: 'Edit Bill' },
+            { key: 'deleteBill', label: 'Delete Bill' },
             { key: 'editLcReceive', label: 'Edit LC Receive' },
             { key: 'editDollarRate', label: 'Edit Dollar Rate' },
             { key: 'deleteAmendment', label: 'Delete Amendment' },
@@ -412,7 +413,7 @@ export const getDefaultPermissionsForRole = (role) => {
                 };
                 if (mod.specialLabels) {
                     mod.specialLabels.forEach(sItem => {
-                        permsObj[sItem.key] = sItem.key === 'openingBalance' ? false : !(sItem.key === 'editLcReceive' || sItem.key === 'editDollarRate' || sItem.key === 'approveLeave' || sItem.key === 'editLeave' || sItem.key === 'deleteLeave');
+                        permsObj[sItem.key] = sItem.key === 'openingBalance' ? false : !(sItem.key === 'editLcReceive' || sItem.key === 'editDollarRate' || sItem.key === 'deleteBill' || sItem.key === 'approveLeave' || sItem.key === 'editLeave' || sItem.key === 'deleteLeave');
                     });
                 }
                 defaults[mod.key] = permsObj;
@@ -426,7 +427,7 @@ export const getDefaultPermissionsForRole = (role) => {
             const permsObj = { view: true, add: true, edit: true, delete: true, special: true };
             if (mod && mod.specialLabels) {
                 mod.specialLabels.forEach(sItem => {
-                    permsObj[sItem.key] = sItem.key === 'openingBalance' ? false : !(sItem.key === 'editLcReceive' || sItem.key === 'editDollarRate' || sItem.key === 'approveLeave' || sItem.key === 'editLeave');
+                    permsObj[sItem.key] = sItem.key === 'openingBalance' ? false : !(sItem.key === 'editLcReceive' || sItem.key === 'editDollarRate' || sItem.key === 'deleteBill' || sItem.key === 'approveLeave' || sItem.key === 'editLeave');
                 });
             }
             defaults[key] = permsObj;
@@ -442,7 +443,7 @@ export const getDefaultPermissionsForRole = (role) => {
                     if (sItem.key === 'openingBalance') permsObj[sItem.key] = false;
                     else if (sItem.key === 'firstApprove') permsObj[sItem.key] = true;
                     else if (sItem.key === 'secondApprove') permsObj[sItem.key] = false;
-                    else permsObj[sItem.key] = !(sItem.key === 'editLcReceive' || sItem.key === 'editDollarRate' || sItem.key === 'approveLeave' || sItem.key === 'editLeave');
+                    else permsObj[sItem.key] = !(sItem.key === 'editLcReceive' || sItem.key === 'editDollarRate' || sItem.key === 'deleteBill' || sItem.key === 'approveLeave' || sItem.key === 'editLeave');
                 });
             }
             defaults[key] = permsObj;
@@ -454,7 +455,7 @@ export const getDefaultPermissionsForRole = (role) => {
                 const permsObj = { view: true, add: true, edit: true, delete: false, special: true };
                 if (mod.specialLabels) {
                     mod.specialLabels.forEach(sItem => {
-                        permsObj[sItem.key] = sItem.key === 'openingBalance' ? false : !(sItem.key === 'editLcReceive' || sItem.key === 'editDollarRate' || sItem.key === 'approveLeave' || sItem.key === 'editLeave');
+                        permsObj[sItem.key] = sItem.key === 'openingBalance' ? false : !(sItem.key === 'editLcReceive' || sItem.key === 'editDollarRate' || sItem.key === 'deleteBill' || sItem.key === 'approveLeave' || sItem.key === 'editLeave');
                     });
                 }
                 defaults[mod.key] = permsObj;
@@ -471,7 +472,7 @@ export const getDefaultPermissionsForRole = (role) => {
                     if (sItem.key === 'openingBalance') permsObj[sItem.key] = false;
                     else if (sItem.key === 'firstApprove') permsObj[sItem.key] = false;
                     else if (sItem.key === 'secondApprove') permsObj[sItem.key] = true;
-                    else permsObj[sItem.key] = !(sItem.key === 'editLcReceive' || sItem.key === 'editDollarRate');
+                    else permsObj[sItem.key] = !(sItem.key === 'editLcReceive' || sItem.key === 'editDollarRate' || sItem.key === 'deleteBill');
                 });
             }
             defaults[key] = permsObj;
@@ -485,7 +486,7 @@ export const getDefaultPermissionsForRole = (role) => {
             const permsObj = { view: true, add: true, edit: true, delete: true, special: true };
             if (mod && mod.specialLabels) {
                 mod.specialLabels.forEach(sItem => {
-                    permsObj[sItem.key] = sItem.key === 'openingBalance' ? false : !(sItem.key === 'editLcReceive' || sItem.key === 'editDollarRate');
+                    permsObj[sItem.key] = sItem.key === 'openingBalance' ? false : !(sItem.key === 'editLcReceive' || sItem.key === 'editDollarRate' || sItem.key === 'deleteBill');
                 });
             }
             defaults[key] = permsObj;

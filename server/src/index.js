@@ -1981,6 +1981,7 @@ const getDefaultPermissionsForRole = (role) => {
       deviceMapping: false,
       addMapping: false, editMapping: false, deleteMapping: false,
       openingBalance: false,
+      deleteBill: false,
       profile: false, bankDollarRates: false, lcGraph: false, pieChart: false, orderSales: false, collectionSales: false, todoList: false, locationMap: false, recentActivity: false
     };
   });
@@ -1995,6 +1996,7 @@ const getDefaultPermissionsForRole = (role) => {
         deviceMapping: true,
         addMapping: true, editMapping: true, deleteMapping: true,
         openingBalance: true,
+        deleteBill: true,
         profile: true, bankDollarRates: true, lcGraph: true, pieChart: true, orderSales: true, collectionSales: true, todoList: true, locationMap: true, recentActivity: true
       };
     });
@@ -7171,9 +7173,30 @@ apiRouter.put('/api/lc-expenses/:id', async (req, res) => {
 
 apiRouter.delete('/api/lc-expenses/:id', async (req, res) => {
   try {
+    const existingRecord = await LCExpense.findById(req.params.id);
+    if (!existingRecord) return res.status(404).json({ message: 'LC Expense record not found' });
+
+    let existingData = null;
+    try {
+      existingData = decryptData(existingRecord.data);
+    } catch (e) { }
+
     const userSession = req.session.user;
-    if (userSession && ['incharge', 'lc manager', 'sales manager'].includes((userSession.role || '').toLowerCase())) {
-      return res.status(403).json({ message: 'Forbidden: You do not have permission to delete LC expenses' });
+    if (userSession) {
+      const usernameLower = (userSession.username || '').toLowerCase().trim();
+      const roleLower = (userSession.role || '').toLowerCase().trim();
+      const isStrictAdmin = ['admin', 'superadmin'].includes(usernameLower) || ['admin', 'superadmin', 'administrator'].includes(roleLower);
+
+      if (!isStrictAdmin) {
+        if (existingData?.type === 'bill') {
+          const resolvedPerms = await resolveUserPermissions(userSession.role, userSession.permissions);
+          if (!resolvedPerms?.lcManagement?.deleteBill) {
+            return res.status(403).json({ message: 'Forbidden: You do not have permission to delete bills' });
+          }
+        } else if (['incharge', 'lc manager', 'sales manager'].includes(roleLower)) {
+          return res.status(403).json({ message: 'Forbidden: You do not have permission to delete LC expenses' });
+        }
+      }
     }
 
     const deletedRecord = await LCExpense.findByIdAndDelete(req.params.id);

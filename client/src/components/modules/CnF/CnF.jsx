@@ -14,22 +14,7 @@ import './CnF.css';
 import { hasPermission } from '../../../utils/permissionHelper';
 import CnFReport from './CnFReport';
 import { getSocket } from '../../../utils/socket';
-
-const toYYYYMMDD = (dateVal) => {
-    if (!dateVal) return '';
-    if (typeof dateVal === 'string') {
-        if (/^\d{4}-\d{2}-\d{2}$/.test(dateVal)) return dateVal;
-        if (dateVal.length >= 10 && /^\d{4}-\d{2}-\d{2}/.test(dateVal)) {
-            return dateVal.slice(0, 10);
-        }
-    }
-    const d = new Date(dateVal);
-    if (isNaN(d.getTime())) return '';
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
-};
+import { toYYYYMMDD, normalizeLcNo, allocateAgentPayments, computeAgentCnfBalance } from '../../../utils/cnfBalanceHelper';
 
 const CnF = ({
     moduleType,
@@ -74,7 +59,10 @@ const CnF = ({
     const canDelete = hasPermission(effectiveUser, 'cnf', 'delete');
     const canManage = canAdd || canEdit || canDelete;
     const canUserEditRecord = (row) => {
-        if (!canEdit) return false;
+        if (!canEdit || !row) return false;
+        if (row.isLcGroup) {
+            return isAdmin || (row.groupRows || []).some(sub => canUserEditRecord(sub));
+        }
         if (isAdmin) return true;
         if (row.source !== 'Sale') {
             return !row.indCnFEdited && !row.bdCnFEdited && !row.indCnFBulkEdited && !row.bdCnFBulkEdited;
@@ -275,76 +263,17 @@ const CnF = ({
         }
     };
 
-    const historyRecordsWithStatus = useMemo(() => {
-        // Initialize remaining due for each history record
-        const records = historyRecords.map(row => ({
-            ...row,
-            remainingDue: parseFloat(row.totalCommission) || 0
-        }));
-
-        // Sort by date ascending to process chronologically
-        records.sort((a, b) => new Date(a.date) - new Date(b.date));
-
-        // Create a copy of payment records with remaining amount
-        const payments = paymentRecords.map(p => ({
-            ...p,
-            remainingAmount: (parseFloat(p.amount) || 0) + (parseFloat(p.discount) || 0)
-        })).sort((a, b) => new Date(a.date) - new Date(b.date));
-
-        const normalizeLc = (lc) => String(lc || '').replace(/\s+/g, '').toLowerCase().trim();
-
-        // 0. Direct Date Range matching
-        payments.forEach(p => {
-            if (p.billFrom && p.billTo) {
-                const fromDateStr = toYYYYMMDD(p.billFrom);
-                const toDateStr = toYYYYMMDD(p.billTo);
-
-                let totalCleared = 0;
-                records.forEach(r => {
-                    const rDateStr = toYYYYMMDD(r.date);
-                    if (rDateStr && rDateStr >= fromDateStr && rDateStr <= toDateStr) {
-                        totalCleared += r.remainingDue;
-                        r.remainingDue = 0;
-                    }
-                });
-                p.remainingAmount = Math.max(0, p.remainingAmount - totalCleared);
-            }
-        });
-
-        // 1. Direct LC reference matching
-        payments.forEach(p => {
-            const refNorm = normalizeLc(p.reference);
-            if (refNorm) {
-                const matches = records.filter(r => normalizeLc(r.lcNo) === refNorm);
-                for (const r of matches) {
-                    if (r.remainingDue > 0 && p.remainingAmount > 0) {
-                        const allocated = Math.min(r.remainingDue, p.remainingAmount);
-                        r.remainingDue -= allocated;
-                        p.remainingAmount -= allocated;
-                    }
-                }
-            }
-        });
-
-        // 2. FIFO matching for leftover payment amounts
-        payments.forEach(p => {
-            if (p.remainingAmount > 0) {
-                for (const r of records) {
-                    if (r.remainingDue > 0) {
-                        const allocated = Math.min(r.remainingDue, p.remainingAmount);
-                        r.remainingDue -= allocated;
-                        p.remainingAmount -= allocated;
-                        if (p.remainingAmount <= 0) break;
-                    }
-                }
-            }
-        });
-
-        return records.map(r => ({
-            ...r,
-            paymentStatus: r.remainingDue <= 0.01 ? 'Paid' : 'Due'
-        }));
-    }, [historyRecords, paymentRecords]);
+    const { historyRecordsWithStatus, expenseRecordsWithStatus } = useMemo(() => {
+        const { earningsWithStatus, expensesWithStatus } = allocateAgentPayments(
+            historyRecords,
+            expenseRecords,
+            paymentRecords
+        );
+        return {
+            historyRecordsWithStatus: earningsWithStatus,
+            expenseRecordsWithStatus: expensesWithStatus
+        };
+    }, [historyRecords, expenseRecords, paymentRecords]);
 
     const filteredHistory = historyRecordsWithStatus.filter(row => {
         const q = historySearchQuery.toLowerCase();
@@ -366,7 +295,9 @@ const CnF = ({
         return (row.date || '').toLowerCase().includes(q) || (row.lcNo || '').toLowerCase().includes(q) || (row.port || '').toLowerCase().includes(q) || (row.product || '').toLowerCase().includes(q) || (row.brand || '').toLowerCase().includes(q) || String(row.truck || '').toLowerCase().includes(q);
     });
 
-    const filteredExpenses = expenseRecords.filter(exp => {
+    const isBdCnf = viewData?.type === 'BD' || moduleType === 'BD';
+
+    const filteredExpenses = expenseRecordsWithStatus.filter(exp => {
         const q = historySearchQuery.toLowerCase();
 
         // Date Filtering
@@ -376,9 +307,140 @@ const CnF = ({
             if (historyFilters.endDate && rowDate > new Date(historyFilters.endDate)) return false;
         }
 
+        // Field Specific Filtering
+        if (historyFilters.lcNo && !(exp.lcNo || '').toLowerCase().includes(historyFilters.lcNo.toLowerCase())) return false;
+        if (historyFilters.productName && !(exp.product || '').toLowerCase().includes(historyFilters.productName.toLowerCase())) return false;
+        if (historyFilters.port && !(exp.port || '').toLowerCase().includes(historyFilters.port.toLowerCase())) return false;
+
         if (!q) return true;
         return (exp.lcNo || '').toLowerCase().includes(q) || (exp.importer || '').toLowerCase().includes(q) || (exp.product || '').toLowerCase().includes(q) || (exp.port || '').toLowerCase().includes(q);
     });
+
+    const groupHistoryByLc = (earningList, expenseList) => {
+        const lcGroupsMap = new Map();
+        const ensureGroup = (lcKey) => {
+            if (!lcGroupsMap.has(lcKey)) {
+                lcGroupsMap.set(lcKey, { earningRows: [], expenseRows: [] });
+            }
+            return lcGroupsMap.get(lcKey);
+        };
+        const joinUnique = (vals) => {
+            const set = new Set();
+            vals.forEach(v => {
+                const s = String(v || '').trim();
+                if (s && s !== '-' && s !== '—') set.add(s);
+            });
+            return set.size > 0 ? Array.from(set).join(', ') : '-';
+        };
+
+        earningList.forEach((row, idx) => {
+            const normLc = normalizeLcNo(row.lcNo);
+            const lcKey = (normLc && normLc !== '-') ? normLc : `__no_lc_${row._id || idx}`;
+            ensureGroup(lcKey).earningRows.push(row);
+        });
+
+        expenseList.forEach((exp, idx) => {
+            const normLc = normalizeLcNo(exp.lcNo);
+            const lcKey = (normLc && normLc !== '-') ? normLc : `__exp_no_lc_${exp._id || idx}`;
+            ensureGroup(lcKey).expenseRows.push(exp);
+        });
+
+        return Array.from(lcGroupsMap.entries()).map(([lcKey, { earningRows, expenseRows }]) => {
+            const hasEarnings = earningRows.length > 0;
+            const first = hasEarnings ? earningRows[0] : expenseRows[0];
+            let truckSum = 0;
+            let hasTruck = false;
+            let bagSum = 0;
+            let hasBag = false;
+            let qtySum = 0;
+            let earningCommSum = 0;
+            let expenseBillSum = 0;
+            let expensePaidSum = 0;
+            let paidSum = 0;
+            let remainingSum = 0;
+
+            const sources = new Set();
+            const uoms = new Set();
+            const rates = new Set();
+
+            earningRows.forEach(r => {
+                const t = parseFloat(r.truck);
+                if (!isNaN(t)) { truckSum += t; hasTruck = true; }
+                const b = parseFloat(r.bag);
+                if (!isNaN(b)) { bagSum += b; hasBag = true; }
+                qtySum += parseFloat(r.qty) || 0;
+                earningCommSum += parseFloat(r.totalCommission) || 0;
+                paidSum += parseFloat(r.paidAmount) || 0;
+                remainingSum += parseFloat(r.remainingDue) || 0;
+                if (r.source) sources.add(r.source);
+                if (r.uom) uoms.add(String(r.uom).toUpperCase());
+                if (r.commission !== undefined && r.commission !== null && r.commission !== '') {
+                    rates.add(String(r.commission));
+                }
+            });
+
+            expenseRows.forEach(exp => {
+                const expPaid = parseFloat(exp.paidAmount) || 0;
+                expenseBillSum += parseFloat(exp.amount) || 0;
+                expensePaidSum += expPaid;
+                paidSum += expPaid;
+                remainingSum += parseFloat(exp.remainingDue) || 0;
+                if (!hasEarnings) {
+                    const t = parseFloat(exp.truck);
+                    if (!isNaN(t)) { truckSum += t; hasTruck = true; }
+                    qtySum += parseFloat(exp.qty) || 0;
+                }
+            });
+
+            const totalCommSum = earningCommSum + expenseBillSum;
+
+            let paymentStatus = 'Due';
+            if (remainingSum <= 0.01) paymentStatus = 'Paid';
+            else if (paidSum > 0.01) paymentStatus = 'Partial Paid';
+
+            const uniformUom = uoms.size === 1 ? Array.from(uoms)[0] : (first.uom || 'QTY');
+            const displayRate = (!hasEarnings || uniformUom === 'BOE' || (expenseBillSum > 0 && earningCommSum === 0))
+                ? '-'
+                : (rates.size === 1 ? Number(Array.from(rates)[0]) : '-');
+            const sourceLabel = hasEarnings
+                ? (sources.size === 1 ? Array.from(sources)[0] : (sources.size > 1 ? 'LC / Sale' : 'LC'))
+                : 'LC Bill';
+
+            const allMetaRows = hasEarnings ? [...earningRows, ...expenseRows] : expenseRows;
+
+            return {
+                _id: `lc_${lcKey}`,
+                isLcGroup: true,
+                groupRows: earningRows,
+                date: first.date,
+                lcNo: first.lcNo || '-',
+                importer: joinUnique(allMetaRows.map(r => r.importer)),
+                exporter: joinUnique(earningRows.map(r => r.exporter)),
+                product: joinUnique(allMetaRows.map(r => r.product)),
+                port: joinUnique(allMetaRows.map(r => r.port)),
+                truck: hasTruck ? truckSum : '-',
+                billOfEntry: joinUnique(earningRows.map(r => r.billOfEntry)),
+                bag: hasBag ? bagSum : '-',
+                qty: qtySum,
+                uom: uniformUom,
+                commission: displayRate === '-' ? 0 : displayRate,
+                displayCommission: displayRate,
+                totalCommission: parseFloat(totalCommSum.toFixed(2)),
+                earningCommSum,
+                expensePaidSum,
+                paidAmount: paidSum,
+                remainingDue: remainingSum,
+                source: sourceLabel,
+                cnfType: first.cnfType || 'BD',
+                paymentStatus
+            };
+        }).sort((a, b) => new Date(a.date || 0) - new Date(b.date || 0));
+    };
+
+    const displayedHistory = useMemo(() => {
+        if (!isBdCnf) return filteredHistory;
+        return groupHistoryByLc(filteredHistory, filteredExpenses);
+    }, [filteredHistory, filteredExpenses, isBdCnf]);
 
     const filteredPayments = paymentRecords.filter(p => {
         const q = historySearchQuery.toLowerCase();
@@ -397,47 +459,75 @@ const CnF = ({
     const filteredAll = useMemo(() => {
         const combined = [];
 
-        // Add Earnings
-        historyRecords.forEach(row => {
-            const rawTruck = row.truck !== undefined && row.truck !== null && row.truck !== '' && row.truck !== '-' ? row.truck : (row.truckCount || '-');
-            combined.push({
-                type: 'earning',
-                date: row.date,
-                lcNo: row.lcNo,
-                importer: row.importer,
-                product: row.product,
-                port: row.port || '-',
-                qty: parseFloat(row.qty) || 0,
-                truck: rawTruck,
-                truckCount: !isNaN(parseFloat(rawTruck)) ? parseFloat(rawTruck) : 0,
-                billingAmount: parseFloat(row.totalCommission) || 0,
-                amount: 0,
-                discount: 0,
-                method: '-',
-                reference: '-'
+        if (isBdCnf) {
+            const lcGroupedRows = groupHistoryByLc(historyRecordsWithStatus, expenseRecordsWithStatus);
+            lcGroupedRows.forEach(row => {
+                const rawTruck = row.truck !== undefined && row.truck !== null && row.truck !== '' && row.truck !== '-' ? row.truck : '-';
+                combined.push({
+                    type: row.source === 'LC Bill' ? 'expense' : 'earning',
+                    date: row.date,
+                    lcNo: row.lcNo,
+                    importer: row.importer,
+                    product: row.product,
+                    port: row.port || '-',
+                    qty: parseFloat(row.qty) || 0,
+                    truck: rawTruck,
+                    truckCount: !isNaN(parseFloat(rawTruck)) ? parseFloat(rawTruck) : 0,
+                    billingAmount: parseFloat(row.totalCommission) || 0,
+                    balanceContribution: parseFloat(row.totalCommission) || 0,
+                    source: row.source,
+                    paymentStatus: row.paymentStatus,
+                    amount: 0,
+                    discount: 0,
+                    method: '-',
+                    reference: '-'
+                });
             });
-        });
+        } else {
+            // Add Earnings
+            historyRecords.forEach(row => {
+                const rawTruck = row.truck !== undefined && row.truck !== null && row.truck !== '' && row.truck !== '-' ? row.truck : (row.truckCount || '-');
+                combined.push({
+                    type: 'earning',
+                    date: row.date,
+                    lcNo: row.lcNo,
+                    importer: row.importer,
+                    product: row.product,
+                    port: row.port || '-',
+                    qty: parseFloat(row.qty) || 0,
+                    truck: rawTruck,
+                    truckCount: !isNaN(parseFloat(rawTruck)) ? parseFloat(rawTruck) : 0,
+                    billingAmount: parseFloat(row.totalCommission) || 0,
+                    balanceContribution: parseFloat(row.totalCommission) || 0,
+                    amount: 0,
+                    discount: 0,
+                    method: '-',
+                    reference: '-'
+                });
+            });
 
-        // Add Expenses
-        expenseRecords.forEach(row => {
-            const rawTruck = row.truck !== undefined && row.truck !== null && row.truck !== '' && row.truck !== '-' ? row.truck : (row.truckCount || '-');
-            combined.push({
-                type: 'expense',
-                date: row.date,
-                lcNo: row.lcNo,
-                importer: row.importer,
-                product: row.product,
-                port: row.port || '-',
-                qty: parseFloat(row.qty) || 0,
-                truck: rawTruck,
-                truckCount: !isNaN(parseFloat(rawTruck)) ? parseFloat(rawTruck) : 0,
-                billingAmount: parseFloat(row.amount) || 0,
-                amount: 0,
-                discount: 0,
-                method: '-',
-                reference: '-'
+            // Add Expenses
+            expenseRecordsWithStatus.forEach(row => {
+                const rawTruck = row.truck !== undefined && row.truck !== null && row.truck !== '' && row.truck !== '-' ? row.truck : (row.truckCount || '-');
+                combined.push({
+                    type: 'expense',
+                    date: row.date,
+                    lcNo: row.lcNo,
+                    importer: row.importer,
+                    product: row.product,
+                    port: row.port || '-',
+                    qty: parseFloat(row.qty) || 0,
+                    truck: rawTruck,
+                    truckCount: !isNaN(parseFloat(rawTruck)) ? parseFloat(rawTruck) : 0,
+                    billingAmount: parseFloat(row.amount) || 0,
+                    balanceContribution: parseFloat(row.amount) || 0,
+                    amount: 0,
+                    discount: 0,
+                    method: '-',
+                    reference: '-'
+                });
             });
-        });
+        }
 
         // Add Payments
         paymentRecords.forEach(row => {
@@ -456,7 +546,10 @@ const CnF = ({
                 discount: parseFloat(row.discount) || 0,
                 method: row.method,
                 reference: row.reference,
-                bankName: row.bankName
+                bankName: row.bankName,
+                branch: row.branch,
+                accountNo: row.accountNo,
+                remarks: row.remarks
             });
         });
 
@@ -485,13 +578,13 @@ const CnF = ({
         let balance = 0;
         return filtered.map(row => {
             if (row.type === 'earning' || row.type === 'expense') {
-                balance += row.billingAmount;
+                balance += row.balanceContribution || 0;
             } else {
                 balance -= (row.amount + (row.discount || 0));
             }
             return { ...row, runningBalance: balance };
         });
-    }, [historyRecords, expenseRecords, paymentRecords, historySearchQuery, historyFilters]);
+    }, [historyRecords, historyRecordsWithStatus, expenseRecordsWithStatus, paymentRecords, historySearchQuery, historyFilters, isBdCnf]);
 
     const handlePrintHistory = () => {
         if (!viewData) return;
@@ -548,127 +641,10 @@ const CnF = ({
             const allPayments = Array.isArray(paymentsRes) ? paymentsRes : [];
             const allExpenses = Array.isArray(expenseRes) ? expenseRes : [];
 
-            const cnfsWithBalance = allCnfs.map(cnf => {
-                const targetName = (cnf.name || '').toLowerCase().trim();
-
-                // 1. Earned from Stock (LC Arrivals)
-                const stockEarned = allStock.reduce((acc, record) => {
-                    const recordIndCnF = (record.indianCnF || '').toLowerCase().trim();
-                    const recordBdCnF = (record.bdCnF || '').toLowerCase().trim();
-
-                    const isMatch = cnf.type === 'Indian'
-                        ? recordIndCnF === targetName
-                        : cnf.type === 'BD'
-                            ? recordBdCnF === targetName
-                            : (recordIndCnF === targetName || recordBdCnF === targetName);
-
-                    if (isMatch) {
-                        const status = (record.status || '').toLowerCase();
-                        if (status.includes('requested') || status.includes('rejected')) return acc;
-
-                        if (recordIndCnF === targetName && record.indCnFCost !== undefined && record.indCnFCost !== null && record.indCnFCost !== '') {
-                            return acc + (parseFloat(record.indCnFCost) || 0);
-                        } else if (recordBdCnF === targetName && record.bdCnFCost !== undefined && record.bdCnFCost !== null && record.bdCnFCost !== '') {
-                            return acc + (parseFloat(record.bdCnFCost) || 0);
-                        }
-
-                        let commission = parseFloat(cnf.commission) || 0;
-                        if (recordIndCnF === targetName && record.indCnFComm !== undefined && record.indCnFComm !== null && record.indCnFComm !== '') {
-                            commission = parseFloat(record.indCnFComm);
-                        } else if (recordBdCnF === targetName && record.bdCnFComm !== undefined && record.bdCnFComm !== null && record.bdCnFComm !== '') {
-                            commission = parseFloat(record.bdCnFComm);
-                        }
-
-                        const rawUom = recordIndCnF === targetName
-                            ? (record.indCnFUom || record.uom || cnf.uom || cnf.commissionType || 'QTY')
-                            : (record.bdCnFUom || record.uom || cnf.uom || cnf.commissionType || 'QTY');
-                        const uom = typeof rawUom === 'string' ? rawUom.toUpperCase() : 'QTY';
-
-                        if (uom === 'QTY') {
-                            const qty = !isNaN(parseFloat(record.totalLcQuantity)) ? parseFloat(record.totalLcQuantity) : (!isNaN(parseFloat(record.quantity)) ? parseFloat(record.quantity) : (parseFloat(record.inHouseQuantity) || 0));
-                            return acc + (qty * commission);
-                        } else if (uom === 'BAG') {
-                            const bag = !isNaN(parseFloat(record.totalLcPacket)) ? parseFloat(record.totalLcPacket) : (!isNaN(parseFloat(record.packet)) ? parseFloat(record.packet) : (parseFloat(record.inHousePacket) || 0));
-                            return acc + (bag * commission);
-                        } else if (uom === 'TRUCK') {
-                            const truckCount = !isNaN(parseFloat(record.totalLcTruck)) ? parseFloat(record.totalLcTruck) : (parseFloat(record.truckNo) || 1);
-                            return acc + (truckCount * commission);
-                        } else {
-                            return acc + commission;
-                        }
-                    }
-                    return acc;
-                }, 0);
-
-                // 2. Earned from Border Sales
-                const salesEarned = allSales.reduce((acc, sale) => {
-                    const sTypeLow = (sale.saleType || '').toLowerCase().trim();
-                    const isBorder = sTypeLow === 'border' || sTypeLow === 'border sale' || (sale.invoiceNo || '').startsWith('BS');
-                    if (!isBorder) return acc;
-
-                    // Skip rejected sales
-                    if (sale.status && sale.status.toLowerCase().includes('rejected')) return acc;
-
-                    const saleIndCnF = (sale.indianCnF || '').toLowerCase().trim();
-                    const saleBdCnf = (sale.bdCnf || '').toLowerCase().trim();
-
-                    const isMatch = cnf.type === 'Indian'
-                        ? saleIndCnF === targetName
-                        : cnf.type === 'BD'
-                            ? saleBdCnf === targetName
-                            : (saleIndCnF === targetName || saleBdCnf === targetName);
-
-                    if (isMatch) {
-                        let totalSaleComm = 0;
-                        const isIndian = cnf.type === 'Indian' || (saleIndCnF === targetName);
-
-                        if (isIndian && sale.indCommissionTotal) {
-                            totalSaleComm = parseFloat(sale.indCommissionTotal) || 0;
-                        } else if (!isIndian && sale.bdCommissionTotal) {
-                            totalSaleComm = parseFloat(sale.bdCommissionTotal) || 0;
-                        } else {
-                            // Fallback to default calculation if no sale-specific commission exists
-                            const commissionFactor = parseFloat(cnf.commission) || 0;
-                            const uom = (typeof cnf.uom === 'string' ? cnf.uom : (cnf.commissionType || 'QTY')).toUpperCase();
-
-                            (sale.items || []).forEach(item => {
-                                (item.brandEntries || []).forEach(entry => {
-                                    if (uom === 'QTY') {
-                                        totalSaleComm += (parseFloat(entry.quantity) || 0) * commissionFactor;
-                                    } else if (uom === 'TRUCK') {
-                                        totalSaleComm += (parseFloat(entry.truck) || 1) * commissionFactor;
-                                    } else {
-                                        totalSaleComm += commissionFactor;
-                                    }
-                                });
-                            });
-                        }
-                        return acc + totalSaleComm;
-                    }
-                    return acc;
-                }, 0);
-
-                // 3. Subtract Payments (Completed only)
-                const paid = allPayments.reduce((acc, payment) => {
-                    const status = (payment.status || '').toLowerCase();
-                    if (status === 'requested' || status === 'rejected') return acc;
-                    if (payment.cnfId === cnf._id) {
-                        return acc + (parseFloat(payment.amount) || 0) + (parseFloat(payment.discount) || 0);
-                    }
-                    return acc;
-                }, 0);
-
-                // 4. Earned from LC Expenses
-                const expenseEarned = allExpenses.reduce((acc, exp) => {
-                    const expCnF = (exp.cnfAgent || '').toLowerCase().trim();
-                    if (expCnF === targetName && exp.type === 'bill') {
-                        return acc + (parseFloat(exp.amount) || 0);
-                    }
-                    return acc;
-                }, 0);
-
-                return { ...cnf, totalBalance: stockEarned + salesEarned + expenseEarned - paid };
-            });
+            const cnfsWithBalance = allCnfs.map(cnf => ({
+                ...cnf,
+                totalBalance: computeAgentCnfBalance({ cnf, allStock, allSales, allPayments, allExpenses })
+            }));
 
             const filtered = moduleType
                 ? cnfsWithBalance.filter(c => c.type === moduleType)
@@ -995,47 +971,106 @@ const CnF = ({
         });
     };
 
-    const handleSaveHistory = async () => {
-        if (!canEdit) {
-            alert('Forbidden: You do not have permission to edit C&F records');
-            return;
-        }
-        if (!editRecord || !editRecord._id) return;
-        setIsSavingHistory(true);
-        try {
-            if (editRecord.source === 'Sale') {
-                // BRANCH FOR SALES
-                const saleId = editRecord.originalId;
-                const salesRes = await axios.get(`${API_BASE_URL}/api/sales`);
-                const allSales = Array.isArray(salesRes.data) ? salesRes.data : [];
-                const originalSale = allSales.find(s => s._id === saleId);
+    const applyCommissionUpdate = async (targetRows, { uom, commission, isLcGroupBoe = false }) => {
+        const editableMap = new Map();
+        targetRows.forEach(row => {
+            const subRows = row.isLcGroup ? (row.groupRows || []) : [row];
+            subRows.forEach(sub => {
+                if (canUserEditRecord(sub) && !editableMap.has(sub._id)) {
+                    editableMap.set(sub._id, sub);
+                }
+            });
+        });
 
-                if (!originalSale) throw new Error('Original sale not found');
+        const editableRows = Array.from(editableMap.values());
+        if (editableRows.length === 0) return;
+
+        const selectedStockRecords = editableRows.filter(r => r.source !== 'Sale');
+        const selectedSaleRecords = editableRows.filter(r => r.source === 'Sale');
+        const rate = parseFloat(commission) || 0;
+        const normUom = (uom || 'QTY').toUpperCase();
+
+        if (selectedStockRecords.length > 0) {
+            const res = await axios.get(`${API_BASE_URL}/api/stock`);
+            const allStock = Array.isArray(res.data) ? res.data : [];
+            const stockUpdates = selectedStockRecords.map((row, idx) => {
+                const originalRecord = allStock.find(r => r._id === row._id);
+                if (!originalRecord) return null;
+
+                const updatedData = { ...originalRecord };
+                const recordIndCnF = (originalRecord.indianCnF || '').toLowerCase().trim();
+                const recordBdCnF = (originalRecord.bdCnF || '').toLowerCase().trim();
+                const targetCnF = (viewData?.name || '').toLowerCase().trim();
+                const qty = parseFloat(row.qty) || 0;
+
+                let totalCommission = 0;
+                if (normUom === 'QTY') {
+                    totalCommission = qty * rate;
+                } else if (normUom === 'TRUCK') {
+                    const truckCount = !isNaN(parseFloat(row.truck)) ? parseFloat(row.truck) : 1;
+                    totalCommission = truckCount * rate;
+                } else if (normUom === 'BAG') {
+                    const bagCount = !isNaN(parseFloat(row.bag)) ? parseFloat(row.bag) : 0;
+                    totalCommission = bagCount * rate;
+                } else {
+                    totalCommission = isLcGroupBoe ? (idx === 0 && selectedSaleRecords.length === 0 ? rate : 0) : rate;
+                }
+
+                if (row.cnfType === 'Indian' || recordIndCnF === targetCnF) {
+                    updatedData.indCnFComm = rate;
+                    updatedData.indCnFCost = totalCommission;
+                    updatedData.indCnFUom = normUom;
+                    updatedData.indCnFEdited = true;
+                    updatedData.indCnFBulkEdited = true;
+                } else if (row.cnfType === 'BD' || recordBdCnF === targetCnF) {
+                    updatedData.bdCnFComm = rate;
+                    updatedData.bdCnFCost = totalCommission;
+                    updatedData.bdCnFUom = normUom;
+                    updatedData.bdCnFEdited = true;
+                    updatedData.bdCnFBulkEdited = true;
+                }
+
+                updatedData.isCnfCommissionUpdate = true;
+                updatedData.actionType = 'UPDATE';
+                updatedData.cnfName = viewData?.name;
+                return axios.put(`${API_BASE_URL}/api/stock/${originalRecord._id}`, updatedData);
+            }).filter(Boolean);
+            await Promise.all(stockUpdates);
+        }
+
+        if (selectedSaleRecords.length > 0) {
+            const salesRes = await axios.get(`${API_BASE_URL}/api/sales`);
+            const allSales = Array.isArray(salesRes.data) ? salesRes.data : [];
+            const saleIds = [...new Set(selectedSaleRecords.map(r => r.originalId))];
+
+            const saleUpdates = saleIds.map((saleId, idx) => {
+                const originalSale = allSales.find(s => s._id === saleId);
+                if (!originalSale) return null;
 
                 const updatedSale = { ...originalSale };
-                const isIndian = editRecord.cnfType === 'Indian';
+                const sampleRow = selectedSaleRecords.find(r => r.originalId === saleId);
+                const isIndian = sampleRow?.cnfType === 'Indian';
 
                 if (isIndian) {
-                    updatedSale.indCommissionRate = editHistoryData.commission;
-                    updatedSale.indCommissionUom = editHistoryData.uom;
+                    updatedSale.indCommissionRate = rate;
+                    updatedSale.indCommissionUom = normUom;
                     updatedSale.indCommissionEdited = true;
                 } else {
-                    updatedSale.bdCommissionRate = editHistoryData.commission;
-                    updatedSale.bdCommissionUom = editHistoryData.uom;
+                    updatedSale.bdCommissionRate = rate;
+                    updatedSale.bdCommissionUom = normUom;
                     updatedSale.bdCommissionEdited = true;
                 }
 
-                // Recalculate global sale commission totals
                 const totalTrucks = (updatedSale.items || []).reduce((sum, p) =>
                     sum + (p.brandEntries || []).reduce((eSum, e) => eSum + (parseFloat(e.truck) || 0), 0)
-                    , 0);
+                , 0);
                 const totalQty = (updatedSale.items || []).reduce((sum, p) =>
                     sum + (p.brandEntries || []).reduce((eSum, e) => eSum + (parseFloat(e.quantity) || 0), 0)
-                    , 0);
+                , 0);
 
-                const rate = parseFloat(editHistoryData.commission) || 0;
-                const uom = (editHistoryData.uom || '').toUpperCase();
-                const newTotal = uom === 'BOE' ? rate : (uom === 'TRUCK' ? totalTrucks : totalQty) * rate;
+                const newTotal = normUom === 'BOE'
+                    ? (isLcGroupBoe && idx > 0 ? 0 : rate)
+                    : (normUom === 'TRUCK' ? totalTrucks : totalQty) * rate;
 
                 if (isIndian) {
                     updatedSale.indCommissionTotal = newTotal.toFixed(2);
@@ -1046,37 +1081,25 @@ const CnF = ({
                 updatedSale.isCnfCommissionUpdate = true;
                 updatedSale.actionType = 'UPDATE';
                 updatedSale.cnfName = viewData?.name;
-                await axios.put(`${API_BASE_URL}/api/sales/${saleId}`, updatedSale);
-            } else {
-                // ORIGINAL BRANCH FOR STOCK (LC)
-                const res = await axios.get(`${API_BASE_URL}/api/stock`);
-                const originalRecord = res.data.find(r => r._id === editRecord._id);
-                if (!originalRecord) throw new Error('Original record not found');
+                return axios.put(`${API_BASE_URL}/api/sales/${saleId}`, updatedSale);
+            }).filter(Boolean);
+            await Promise.all(saleUpdates);
+        }
+    };
 
-                const updatedData = { ...originalRecord };
-                const targetCnF = (viewData?.name || '').toLowerCase().trim();
-                const recordIndCnF = (originalRecord.indianCnF || '').toLowerCase().trim();
-                const recordBdCnF = (originalRecord.bdCnF || '').toLowerCase().trim();
-
-                if (editRecord.cnfType === 'Indian' || recordIndCnF === targetCnF) {
-                    updatedData.indCnFComm = editHistoryData.commission;
-                    updatedData.indCnFCost = editHistoryData.totalCommission;
-                    updatedData.indCnFUom = editHistoryData.uom;
-                    updatedData.indCnFEdited = true;
-                    updatedData.indCnFBulkEdited = true;
-                } else if (editRecord.cnfType === 'BD' || recordBdCnF === targetCnF) {
-                    updatedData.bdCnFComm = editHistoryData.commission;
-                    updatedData.bdCnFCost = editHistoryData.totalCommission;
-                    updatedData.bdCnFUom = editHistoryData.uom;
-                    updatedData.bdCnFEdited = true;
-                    updatedData.bdCnFBulkEdited = true;
-                }
-
-                updatedData.isCnfCommissionUpdate = true;
-                updatedData.actionType = 'UPDATE';
-                updatedData.cnfName = viewData?.name;
-                await axios.put(`${API_BASE_URL}/api/stock/${editRecord._id}`, updatedData);
-            }
+    const handleSaveHistory = async () => {
+        if (!canEdit) {
+            alert('Forbidden: You do not have permission to edit C&F records');
+            return;
+        }
+        if (!editRecord || !editRecord._id) return;
+        setIsSavingHistory(true);
+        try {
+            await applyCommissionUpdate([editRecord], {
+                uom: editHistoryData.uom,
+                commission: editHistoryData.commission,
+                isLcGroupBoe: !!editRecord.isLcGroup
+            });
             setEditRecord(null);
             fetchCnFHistory(viewData.name);
             fetchCnFs();
@@ -1104,7 +1127,7 @@ const CnF = ({
     };
 
     const toggleHistorySelection = (id) => {
-        const row = filteredHistory.find(r => r._id === id);
+        const row = displayedHistory.find(r => r._id === id);
         if (!row) return;
 
         const isEditable = canUserEditRecord(row);
@@ -1123,7 +1146,7 @@ const CnF = ({
     };
 
     const toggleSelectAllHistory = () => {
-        const editableIds = filteredHistory
+        const editableIds = displayedHistory
             .filter(row => canUserEditRecord(row))
             .map(row => row._id);
 
@@ -1139,99 +1162,11 @@ const CnF = ({
         if (selectedHistoryIds.size === 0) return;
         setIsSubmitting(true);
         try {
-            const selectedRecords = filteredHistory.filter(r => selectedHistoryIds.has(r._id));
-            const selectedStockRecords = selectedRecords.filter(r => r.source === 'LC');
-            const selectedSaleRecords = selectedRecords.filter(r => r.source === 'Sale');
-
-            if (selectedStockRecords.length > 0) {
-                const res = await axios.get(`${API_BASE_URL}/api/stock`);
-                const stockUpdates = selectedStockRecords.map(async (row) => {
-                    const originalRecord = res.data.find(r => r._id === row._id);
-                    if (!originalRecord) return;
-
-                    const updatedData = { ...originalRecord };
-                    const recordIndCnF = (originalRecord.indianCnF || '').toLowerCase().trim();
-                    const recordBdCnF = (originalRecord.bdCnF || '').toLowerCase().trim();
-                    const targetCnF = (viewData?.name || '').toLowerCase().trim();
-                    const commissionRate = parseFloat(bulkEditData.commission) || 0;
-                    const qty = parseFloat(row.qty) || 0;
-
-                    let totalCommission = 0;
-                    if (bulkEditData.uom === 'QTY') {
-                        totalCommission = qty * commissionRate;
-                    } else if (bulkEditData.uom === 'TRUCK') {
-                        const truckCount = !isNaN(parseFloat(row.truck)) ? parseFloat(row.truck) : 1;
-                        totalCommission = truckCount * commissionRate;
-                    } else if (bulkEditData.uom === 'BAG') {
-                        const bagCount = !isNaN(parseFloat(row.bag)) ? parseFloat(row.bag) : 0;
-                        totalCommission = bagCount * commissionRate;
-                    } else {
-                        totalCommission = commissionRate;
-                    }
-
-                    if (row.cnfType === 'Indian' || recordIndCnF === targetCnF) {
-                        updatedData.indCnFComm = commissionRate;
-                        updatedData.indCnFCost = totalCommission;
-                        updatedData.indCnFUom = bulkEditData.uom;
-                        updatedData.indCnFBulkEdited = true;
-                    } else if (row.cnfType === 'BD' || recordBdCnF === targetCnF) {
-                        updatedData.bdCnFComm = commissionRate;
-                        updatedData.bdCnFCost = totalCommission;
-                        updatedData.bdCnFUom = bulkEditData.uom;
-                        updatedData.bdCnFBulkEdited = true;
-                    }
-                    return axios.put(`${API_BASE_URL}/api/stock/${originalRecord._id}`, updatedData);
-                }).filter(Boolean);
-                await Promise.all(stockUpdates);
-            }
-
-            if (selectedSaleRecords.length > 0) {
-                const salesRes = await axios.get(`${API_BASE_URL}/api/sales`);
-                const allSales = Array.isArray(salesRes.data) ? salesRes.data : [];
-                const saleIds = [...new Set(selectedSaleRecords.map(r => r.originalId))];
-
-                const saleUpdates = saleIds.map(async (saleId) => {
-                    const originalSale = allSales.find(s => s._id === saleId);
-                    if (!originalSale) return;
-
-                    const updatedSale = { ...originalSale };
-                    const sampleRow = selectedSaleRecords.find(r => r.originalId === saleId);
-                    const isIndian = sampleRow?.cnfType === 'Indian';
-
-                    if (isIndian) {
-                        updatedSale.indCommissionRate = bulkEditData.commission;
-                        updatedSale.indCommissionUom = bulkEditData.uom;
-                        updatedSale.indCommissionEdited = true;
-                    } else {
-                        updatedSale.bdCommissionRate = bulkEditData.commission;
-                        updatedSale.bdCommissionUom = bulkEditData.uom;
-                        updatedSale.bdCommissionEdited = true;
-                    }
-
-                    const totalTrucks = (updatedSale.items || []).reduce((sum, p) =>
-                        sum + (p.brandEntries || []).reduce((eSum, e) => eSum + (parseFloat(e.truck) || 0), 0)
-                    , 0);
-                    const totalQty = (updatedSale.items || []).reduce((sum, p) =>
-                        sum + (p.brandEntries || []).reduce((eSum, e) => eSum + (parseFloat(e.quantity) || 0), 0)
-                    , 0);
-
-                    const rate = parseFloat(bulkEditData.commission) || 0;
-                    const uom = (bulkEditData.uom || '').toUpperCase();
-                    const newTotal = uom === 'BOE' ? rate : (uom === 'TRUCK' ? totalTrucks : totalQty) * rate;
-
-                    if (isIndian) {
-                        updatedSale.indCommissionTotal = newTotal.toFixed(2);
-                    } else {
-                        updatedSale.bdCommissionTotal = newTotal.toFixed(2);
-                    }
-
-                    updatedSale.isCnfCommissionUpdate = true;
-                    updatedSale.actionType = 'UPDATE';
-                    updatedSale.cnfName = viewData?.name;
-                    return axios.put(`${API_BASE_URL}/api/sales/${saleId}`, updatedSale);
-                }).filter(Boolean);
-                await Promise.all(saleUpdates);
-            }
+            const selectedRecords = displayedHistory.filter(r => selectedHistoryIds.has(r._id));
+            await applyCommissionUpdate(selectedRecords, {
+                uom: bulkEditData.uom,
+                commission: bulkEditData.commission
+            });
 
             setIsBulkEditModalOpen(false);
             setIsHistorySelectionMode(false);
@@ -2318,7 +2253,7 @@ const CnF = ({
                                                 <table className="cnf-table">
                                                     <thead>
                                                         <tr className="cnf-table-header-row">
-                                                            {isHistorySelectionMode && <th className="cnf-table-checkbox-header"><input type="checkbox" checked={selectedHistoryIds.size === filteredHistory.length} onChange={toggleSelectAllHistory} /></th>}
+                                                            {isHistorySelectionMode && <th className="cnf-table-checkbox-header"><input type="checkbox" checked={displayedHistory.filter(r => canUserEditRecord(r)).length > 0 && selectedHistoryIds.size === displayedHistory.filter(r => canUserEditRecord(r)).length} onChange={toggleSelectAllHistory} /></th>}
                                                             <th className="cnf-table-header">Date</th>
                                                             <th className="cnf-table-header whitespace-nowrap">LC No</th>
                                                             <th className="cnf-table-header">Importer</th>
@@ -2337,8 +2272,8 @@ const CnF = ({
                                                         </tr>
                                                     </thead>
                                                     <tbody className="cnf-table-body">
-                                                        {filteredHistory.map((row, idx) => (
-                                                            <tr key={idx} className={`cnf-table-row cursor-pointer transition-colors ${selectedHistoryIds.has(row._id) ? 'bg-blue-50/50' : ''}`}
+                                                        {displayedHistory.map((row, idx) => (
+                                                            <tr key={row._id || idx} className={`cnf-table-row cursor-pointer transition-colors ${selectedHistoryIds.has(row._id) ? 'bg-blue-50/50' : ''}`}
                                                                 onMouseDown={() => startHistoryLongPress(row._id)}
                                                                 onMouseUp={endHistoryLongPress}
                                                                 onMouseLeave={endHistoryLongPress}
@@ -2355,8 +2290,7 @@ const CnF = ({
                                                                 }}>
                                                                 {isHistorySelectionMode && (
                                                                     <td className="cnf-table-cell">
-                                                                        {((row.source !== 'Sale' && (isAdmin || (!row.indCnFEdited && !row.bdCnFEdited && !row.indCnFBulkEdited && !row.bdCnFBulkEdited))) ||
-                                                                            (row.source === 'Sale' && (isAdmin || (row.cnfType === 'Indian' ? !row.indCommissionEdited : !row.bdCommissionEdited)))) ? (
+                                                                        {canUserEditRecord(row) ? (
                                                                             <input type="checkbox" checked={selectedHistoryIds.has(row._id)} readOnly />
                                                                         ) : null}
                                                                     </td>
@@ -2371,7 +2305,7 @@ const CnF = ({
                                                                 <td className="cnf-table-cell text-center whitespace-nowrap font-medium">{row.billOfEntry || '-'}</td>
                                                                 <td className="cnf-table-cell text-right font-bold">{(!isNaN(parseFloat(row.bag))) ? Math.round(row.bag).toLocaleString('en-US') : '-'}</td>
                                                                 <td className="cnf-table-cell text-right font-bold">{(!isNaN(parseFloat(row.qty))) ? Math.round(row.qty).toLocaleString('en-US') : '-'}</td>
-                                                                <td className="cnf-table-cell text-right">{row.uom === 'BOE' ? '-' : row.commission}</td>
+                                                                <td className="cnf-table-cell text-right">{row.displayCommission !== undefined ? row.displayCommission : (row.uom === 'BOE' ? '-' : row.commission)}</td>
                                                                 <td className="cnf-table-cell text-right font-black">{(row.totalCommission || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                                                                 <td className="cnf-table-cell text-center">
                                                                     <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-widest ${row.source === 'Sale' ? 'bg-amber-100 text-amber-700' : 'bg-blue-100 text-blue-700'} border ${row.source === 'Sale' ? 'border-amber-200' : 'border-blue-200'}`}>
@@ -2379,7 +2313,13 @@ const CnF = ({
                                                                     </span>
                                                                 </td>
                                                                 <td className="cnf-table-cell text-center">
-                                                                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-widest ${row.paymentStatus === 'Paid' ? 'bg-emerald-100 text-emerald-700 border-emerald-200' : 'bg-rose-100 text-rose-700 border-rose-200'} border`}>
+                                                                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-widest border ${
+                                                                        row.paymentStatus === 'Paid'
+                                                                            ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
+                                                                            : row.paymentStatus === 'Partial Paid'
+                                                                                ? 'bg-amber-100 text-amber-700 border-amber-200'
+                                                                                : 'bg-rose-100 text-rose-700 border-rose-200'
+                                                                    }`}>
                                                                         {row.paymentStatus}
                                                                     </span>
                                                                 </td>
@@ -2388,6 +2328,8 @@ const CnF = ({
                                                                         <button onClick={(e) => { e.stopPropagation(); handleEditHistory(row); }} data-action={`Edit C&F Commission (${viewData?.name || 'C&F'})`} title="Edit C&F Commission" aria-label="Edit C&F Commission" className="hover:bg-gray-100 p-1.5 rounded-md transition-colors">
                                                                             <EditIcon className="w-4 h-4 text-gray-400 hover:text-gray-900" />
                                                                         </button>
+                                                                    ) : row.source === 'LC Bill' ? (
+                                                                        <span className="text-[8px] bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded-md font-black uppercase tracking-tighter shadow-sm inline-block">LC Bill</span>
                                                                     ) : (
                                                                         row.source === 'Sale' ? (
                                                                             <span className="text-[8px] bg-amber-50 text-amber-500 px-1.5 py-0.5 rounded-md font-black uppercase tracking-tighter shadow-sm inline-block">Sale Edited</span>
@@ -2402,8 +2344,8 @@ const CnF = ({
                                                 </table>
                                             </div>
                                             <div className="block md:hidden space-y-3">
-                                                {filteredHistory.length > 0 ? (
-                                                    filteredHistory.map((row, idx) => {
+                                                {displayedHistory.length > 0 ? (
+                                                    displayedHistory.map((row, idx) => {
                                                         const isExpanded = expandedHistoryIdx === idx;
                                                         const isSelected = selectedHistoryIds.has(row._id);
                                                         return (
@@ -2476,10 +2418,12 @@ const CnF = ({
                                                                             }`}>
                                                                                 {row.source || 'LC'}
                                                                             </span>
-                                                                            <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
+                                                                            <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider border ${
                                                                                 row.paymentStatus === 'Paid'
-                                                                                    ? 'bg-emerald-100 text-emerald-700 border border-emerald-200'
-                                                                                    : 'bg-rose-100 text-rose-700 border border-rose-200'
+                                                                                    ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
+                                                                                    : row.paymentStatus === 'Partial Paid'
+                                                                                        ? 'bg-amber-100 text-amber-700 border-amber-200'
+                                                                                        : 'bg-rose-100 text-rose-700 border-rose-200'
                                                                             }`}>
                                                                                 {row.paymentStatus}
                                                                             </span>
@@ -2532,9 +2476,9 @@ const CnF = ({
                                                                                     {row.bag && !isNaN(parseFloat(row.bag)) ? Math.round(parseFloat(row.bag)).toLocaleString('en-US') : '0'} / {row.qty && !isNaN(parseFloat(row.qty)) ? Math.round(parseFloat(row.qty)).toLocaleString('en-US') : '0'}
                                                                                 </span>
                                                                             </div>
-                                                                            <div className="flex items-center justify-between pt-2 border-t border-gray-100">
+                                                                             <div className="flex items-center justify-between pt-2 border-t border-gray-100">
                                                                                 <span className="text-gray-400 font-bold uppercase tracking-wider text-[11px] shrink-0">Commission ({row.uom || viewData?.uom || 'QTY'})</span>
-                                                                                <span className="font-semibold text-gray-900 font-mono">{row.uom === 'BOE' ? '—' : `${(row.commission || 0).toLocaleString('en-IN')} Tk`}</span>
+                                                                                <span className="font-semibold text-gray-900 font-mono">{(row.displayCommission === '-' || row.uom === 'BOE') ? '—' : `${(row.commission || 0).toLocaleString('en-IN')} Tk`}</span>
                                                                             </div>
                                                                             <div className="flex items-center justify-between">
                                                                                 <span className="text-gray-400 font-bold uppercase tracking-wider text-[11px] shrink-0">Total Commission</span>
@@ -2549,6 +2493,10 @@ const CnF = ({
                                                                                 >
                                                                                     <EditIcon className="w-4 h-4" /> Edit Record
                                                                                 </button>
+                                                                            ) : row.source === 'LC Bill' ? (
+                                                                                <div className="flex items-center justify-center gap-2 py-2.5 bg-gray-100 text-gray-500 rounded-xl text-[10px] font-black flex-1 uppercase tracking-widest">
+                                                                                    Managed in LC Bill
+                                                                                </div>
                                                                             ) : (
                                                                                 <div className="flex items-center justify-center gap-2 py-2.5 bg-blue-50 text-blue-500 rounded-xl text-[10px] font-black flex-1 uppercase tracking-widest">
                                                                                     <LockIcon className="w-4 h-4" /> {row.source === 'Sale' ? 'Sale Edited & Locked' : 'Edited & Locked'}
@@ -2577,6 +2525,7 @@ const CnF = ({
                                                             <th className="cnf-table-header">Product</th>
                                                             <th className="cnf-table-header">Port</th>
                                                             <th className="cnf-table-header text-right">Amount</th>
+                                                            <th className="cnf-table-header text-center whitespace-nowrap">Status</th>
                                                         </tr>
                                                     </thead>
                                                     <tbody className="cnf-table-body">
@@ -2590,11 +2539,22 @@ const CnF = ({
                                                                 <td className="cnf-table-cell text-right font-black text-rose-600">
                                                                     {parseFloat(row.amount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                                                 </td>
+                                                                <td className="cnf-table-cell text-center">
+                                                                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-widest border ${
+                                                                        row.paymentStatus === 'Paid'
+                                                                            ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
+                                                                            : row.paymentStatus === 'Partial Paid'
+                                                                                ? 'bg-amber-100 text-amber-700 border-amber-200'
+                                                                                : 'bg-rose-100 text-rose-700 border-rose-200'
+                                                                    }`}>
+                                                                        {row.paymentStatus}
+                                                                    </span>
+                                                                </td>
                                                             </tr>
                                                         ))}
                                                         {filteredExpenses.length === 0 && (
                                                             <tr>
-                                                                <td colSpan="6" className="py-12 text-center text-gray-400">
+                                                                <td colSpan="7" className="py-12 text-center text-gray-400">
                                                                     <div className="flex flex-col items-center justify-center">
                                                                         <DollarSignIcon className="w-12 h-12 mb-3 text-gray-200" />
                                                                         <p>No expense records found</p>
@@ -2636,9 +2596,20 @@ const CnF = ({
                                                                         </div>
                                                                     </div>
                                                                     <div className="text-right flex flex-col items-end shrink-0 space-y-1">
-                                                                        <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-rose-100 text-rose-700 border border-rose-200">
-                                                                            Expense
-                                                                        </span>
+                                                                        <div className="flex items-center gap-1.5 justify-end flex-wrap">
+                                                                            <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-rose-100 text-rose-700 border border-rose-200">
+                                                                                Expense
+                                                                            </span>
+                                                                            <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider border ${
+                                                                                row.paymentStatus === 'Paid'
+                                                                                    ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
+                                                                                    : row.paymentStatus === 'Partial Paid'
+                                                                                        ? 'bg-amber-100 text-amber-700 border-amber-200'
+                                                                                        : 'bg-rose-100 text-rose-700 border-rose-200'
+                                                                            }`}>
+                                                                                {row.paymentStatus}
+                                                                            </span>
+                                                                        </div>
                                                                         <div className="text-sm sm:text-base font-black text-rose-600 font-mono leading-tight">
                                                                             {parseFloat(row.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Tk
                                                                         </div>
@@ -2762,66 +2733,209 @@ const CnF = ({
                                     ) : (
                                         <>
                                             <div className="hidden md:block overflow-x-auto">
-                                                <table className="cnf-table">
-                                                    <thead>
-                                                        <tr className="cnf-table-header-row bg-gray-50">
-                                                            <th className="cnf-table-header py-3 px-4 text-left font-bold uppercase tracking-widest text-[9px]">Date</th>
-                                                            <th className="cnf-table-header py-3 px-4 text-left font-bold uppercase tracking-widest text-[9px]">LC No</th>
-                                                            <th className="cnf-table-header py-3 px-4 text-left font-bold uppercase tracking-widest text-[9px]">Importer</th>
-                                                            <th className="cnf-table-header py-3 px-4 text-left font-bold uppercase tracking-widest text-[9px]">Product</th>
-                                                            <th className="cnf-table-header py-3 px-4 text-left font-bold uppercase tracking-widest text-[9px]">Port</th>
-                                                            <th className="cnf-table-header py-3 px-4 text-right font-bold uppercase tracking-widest text-[9px]">QTY</th>
-                                                            <th className="cnf-table-header py-3 px-4 text-center font-bold uppercase tracking-widest text-[9px]">Truck</th>
-                                                            <th className="cnf-table-header py-3 px-4 text-right font-bold uppercase tracking-widest text-[9px]">Billing Amount</th>
-                                                            <th className="cnf-table-header py-3 px-4 text-left font-bold uppercase tracking-widest text-[9px]">Payment Method</th>
-                                                            <th className="cnf-table-header py-3 px-4 text-left font-bold uppercase tracking-widest text-[9px]">Reference / Bank</th>
-                                                            <th className="cnf-table-header py-3 px-4 text-right font-bold uppercase tracking-widest text-[9px]">Amount</th>
-                                                            <th className="cnf-table-header py-3 px-4 text-right font-bold uppercase tracking-widest text-[9px]">Discount</th>
-                                                            <th className="cnf-table-header py-3 px-4 text-right font-bold uppercase tracking-widest text-[9px]">Balance</th>
-                                                        </tr>
-                                                    </thead>
-                                                    <tbody className="cnf-table-body">
-                                                        {filteredAll.map((row, idx) => (
-                                                            <tr key={idx} className="cnf-table-row hover:bg-gray-50/50 transition-colors">
-                                                                <td className="cnf-table-cell py-3 px-4 whitespace-nowrap text-[11px] font-medium text-gray-500">{formatDate(row.date)}</td>
-                                                                <td className="cnf-table-cell py-3 px-4 text-[11px] font-bold text-blue-600">{row.lcNo}</td>
-                                                                <td className="cnf-table-cell py-3 px-4 text-[11px] font-medium text-gray-700 truncate max-w-[120px]">{row.importer}</td>
-                                                                <td className="cnf-table-cell py-3 px-4 text-[11px] font-medium text-gray-700 truncate max-w-[120px]">{row.product}</td>
-                                                                <td className="cnf-table-cell py-3 px-4 text-[11px] font-medium text-gray-600">{row.port || '-'}</td>
-                                                                <td className="cnf-table-cell py-3 px-4 text-right text-[11px] font-medium text-gray-600 whitespace-nowrap">
-                                                                    {parseFloat(row.qty) > 0 ? `${parseFloat(row.qty).toLocaleString('en-US')} kg` : '-'}
-                                                                </td>
-                                                                <td className="cnf-table-cell py-3 px-4 text-center text-[11px] font-medium text-gray-600 whitespace-nowrap">
-                                                                    {row.truck && row.truck !== '-' ? row.truck : (row.truckCount && row.truckCount !== '-' ? row.truckCount : '-')}
-                                                                </td>
-                                                                <td className="cnf-table-cell py-3 px-4 text-right text-[11px] font-bold text-gray-900">
-                                                                    {row.billingAmount > 0 ? row.billingAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '-'}
-                                                                </td>
-                                                                <td className="cnf-table-cell py-3 px-4 text-[11px] font-medium text-gray-600 uppercase tracking-wider">{row.method}</td>
-                                                                <td className="cnf-table-cell py-3 px-4 text-[11px] font-medium text-gray-600 truncate max-w-[150px]">{row.bankName || row.reference || '-'}</td>
-                                                                <td className="cnf-table-cell py-3 px-4 text-right text-[11px] font-black text-rose-600">
-                                                                    {row.amount > 0 ? row.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '-'}
-                                                                </td>
-                                                                <td className="cnf-table-cell py-3 px-4 text-right text-[11px] font-bold text-emerald-600">
-                                                                    {row.discount > 0 ? row.discount.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '-'}
-                                                                </td>
-                                                                <td className="cnf-table-cell py-3 px-4 text-right text-[11px] font-black text-gray-900 bg-gray-50/30">
-                                                                    {row.runningBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                                                </td>
+                                                {isBdCnf ? (
+                                                    <table className="cnf-table">
+                                                        <thead>
+                                                            <tr className="cnf-table-header-row bg-gray-50">
+                                                                <th className="cnf-table-header py-3 px-4 text-left font-bold uppercase tracking-widest text-[9px]">Date</th>
+                                                                <th className="cnf-table-header py-3 px-4 text-left font-bold uppercase tracking-widest text-[9px]">Ref / LC No</th>
+                                                                <th className="cnf-table-header py-3 px-4 text-left font-bold uppercase tracking-widest text-[9px]">Particulars</th>
+                                                                <th className="cnf-table-header py-3 px-4 text-left font-bold uppercase tracking-widest text-[9px]">Port</th>
+                                                                <th className="cnf-table-header py-3 px-4 text-center font-bold uppercase tracking-widest text-[9px]">Truck</th>
+                                                                <th className="cnf-table-header py-3 px-4 text-right font-bold uppercase tracking-widest text-[9px]">Qty</th>
+                                                                <th className="cnf-table-header py-3 px-4 text-right font-bold uppercase tracking-widest text-[9px] text-purple-700">Bill / Credit (+)</th>
+                                                                <th className="cnf-table-header py-3 px-4 text-right font-bold uppercase tracking-widest text-[9px] text-rose-700">Paid / Debit (-)</th>
+                                                                <th className="cnf-table-header py-3 px-4 text-right font-bold uppercase tracking-widest text-[9px] text-emerald-700">Discount</th>
+                                                                <th className="cnf-table-header py-3 px-4 text-right font-bold uppercase tracking-widest text-[9px]">Balance</th>
                                                             </tr>
-                                                        ))}
-                                                        {filteredAll.length === 0 && (
-                                                            <tr>
-                                                                <td colSpan="13" className="py-20 text-center text-gray-400">
-                                                                    <div className="flex flex-col items-center justify-center gap-3">
-                                                                        <BoxIcon className="w-12 h-12 opacity-20" />
-                                                                        <p className="text-sm font-medium uppercase tracking-widest opacity-50">No ledger entries found</p>
-                                                                    </div>
-                                                                </td>
-                                                            </tr>
+                                                        </thead>
+                                                        <tbody className="cnf-table-body">
+                                                            {filteredAll.map((row, idx) => {
+                                                                const isPayment = row.type === 'payment';
+                                                                const hasRef = row.reference && row.reference !== '-';
+                                                                const paymentTitle = row.bankName
+                                                                    ? `${row.method || 'Payment'} (${row.bankName}${row.branch ? ` - ${row.branch}` : ''})`
+                                                                    : `${row.method || 'Cash'} Payment`;
+                                                                return (
+                                                                    <tr key={idx} className={`cnf-table-row transition-colors ${isPayment ? 'bg-rose-50/15 hover:bg-rose-50/30' : 'hover:bg-gray-50/50'}`}>
+                                                                        <td className="cnf-table-cell py-3 px-4 whitespace-nowrap text-[11px] font-medium text-gray-500">{formatDate(row.date)}</td>
+                                                                        <td className="cnf-table-cell py-3 px-4 text-[11px] font-bold whitespace-nowrap">
+                                                                            {isPayment ? (
+                                                                                <span className="text-gray-700 font-mono">{hasRef ? row.reference : '-'}</span>
+                                                                            ) : (
+                                                                                <span className="text-blue-600 font-mono">{row.lcNo || '-'}</span>
+                                                                            )}
+                                                                        </td>
+                                                                        <td className="cnf-table-cell py-3 px-4 text-[11px] max-w-[260px]">
+                                                                            {isPayment ? (
+                                                                                <div className="space-y-0.5">
+                                                                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                                                                        <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[8.5px] font-black uppercase tracking-wider">Payment</span>
+                                                                                        <span className="font-bold text-gray-800 truncate" title={paymentTitle}>{paymentTitle}</span>
+                                                                                    </div>
+                                                                                    {(row.accountNo || row.remarks) && (
+                                                                                        <div className="text-[10px] text-gray-500 truncate" title={row.remarks || row.accountNo}>
+                                                                                            {[row.accountNo ? `A/C: ${row.accountNo}` : null, row.remarks].filter(Boolean).join(' • ')}
+                                                                                        </div>
+                                                                                    )}
+                                                                                </div>
+                                                                            ) : (
+                                                                                <div className="space-y-0.5">
+                                                                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                                                                        <span className={`px-1.5 py-0.5 rounded text-[8.5px] font-black uppercase tracking-wider ${
+                                                                                            row.type === 'expense'
+                                                                                                ? 'bg-rose-100 text-rose-700'
+                                                                                                : row.source === 'Sale'
+                                                                                                    ? 'bg-amber-100 text-amber-700'
+                                                                                                    : 'bg-blue-100 text-blue-700'
+                                                                                        }`}>
+                                                                                            {row.source || (row.type === 'expense' ? 'LC Bill' : 'LC')}
+                                                                                        </span>
+                                                                                        <span className="font-bold text-gray-900 truncate" title={row.product || '-'}>{row.product || '-'}</span>
+                                                                                        {row.paymentStatus && (
+                                                                                            <span className={`px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-wider ${
+                                                                                                row.paymentStatus === 'Paid'
+                                                                                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                                                                    : row.paymentStatus === 'Partial Paid'
+                                                                                                        ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                                                                                                        : 'bg-rose-50 text-rose-700 border border-rose-200'
+                                                                                            }`}>
+                                                                                                {row.paymentStatus}
+                                                                                            </span>
+                                                                                        )}
+                                                                                    </div>
+                                                                                    {row.importer && row.importer !== '-' && (
+                                                                                        <div className="text-[10px] text-gray-500 truncate" title={row.importer}>
+                                                                                            {row.importer}
+                                                                                        </div>
+                                                                                    )}
+                                                                                </div>
+                                                                            )}
+                                                                        </td>
+                                                                        <td className="cnf-table-cell py-3 px-4 text-[11px] font-medium text-gray-600">{!isPayment ? (row.port || '-') : '-'}</td>
+                                                                        <td className="cnf-table-cell py-3 px-4 text-center text-[11px] font-medium text-gray-600 whitespace-nowrap">
+                                                                            {!isPayment ? (row.truck && row.truck !== '-' ? row.truck : (row.truckCount && row.truckCount !== '-' ? row.truckCount : '-')) : '-'}
+                                                                        </td>
+                                                                        <td className="cnf-table-cell py-3 px-4 text-right text-[11px] font-medium text-gray-600 whitespace-nowrap">
+                                                                            {!isPayment && parseFloat(row.qty) > 0 ? `${parseFloat(row.qty).toLocaleString('en-US')} kg` : '-'}
+                                                                        </td>
+                                                                        <td className="cnf-table-cell py-3 px-4 text-right text-[11px] font-black text-purple-700 whitespace-nowrap">
+                                                                            {row.billingAmount > 0 ? row.billingAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '-'}
+                                                                        </td>
+                                                                        <td className="cnf-table-cell py-3 px-4 text-right text-[11px] font-black text-rose-600 whitespace-nowrap">
+                                                                            {row.amount > 0 ? row.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '-'}
+                                                                        </td>
+                                                                        <td className="cnf-table-cell py-3 px-4 text-right text-[11px] font-bold text-emerald-600 whitespace-nowrap">
+                                                                            {row.discount > 0 ? row.discount.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '-'}
+                                                                        </td>
+                                                                        <td className="cnf-table-cell py-3 px-4 text-right text-[11px] font-black text-gray-900 bg-gray-50/40 whitespace-nowrap">
+                                                                            {row.runningBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                                        </td>
+                                                                    </tr>
+                                                                );
+                                                            })}
+                                                            {filteredAll.length === 0 && (
+                                                                <tr>
+                                                                    <td colSpan="10" className="py-20 text-center text-gray-400">
+                                                                        <div className="flex flex-col items-center justify-center gap-3">
+                                                                            <BoxIcon className="w-12 h-12 opacity-20" />
+                                                                            <p className="text-sm font-medium uppercase tracking-widest opacity-50">No ledger entries found</p>
+                                                                        </div>
+                                                                    </td>
+                                                                </tr>
+                                                            )}
+                                                        </tbody>
+                                                        {filteredAll.length > 0 && (
+                                                            <tfoot className="bg-gray-50/70 border-t border-gray-200 font-bold">
+                                                                <tr>
+                                                                    <td colSpan="4" className="py-3 px-4 text-right text-[10px] font-black uppercase tracking-widest text-gray-500">Total</td>
+                                                                    <td className="py-3 px-4 text-center text-[11px] font-black text-gray-800">
+                                                                        {filteredAll.reduce((sum, r) => sum + (parseFloat(r.truck) || parseFloat(r.truckCount) || 0), 0).toLocaleString('en-US')}
+                                                                    </td>
+                                                                    <td className="py-3 px-4 text-right text-[11px] font-black text-gray-800 whitespace-nowrap">
+                                                                        {(() => {
+                                                                            const totalQ = filteredAll.reduce((sum, r) => sum + (parseFloat(r.qty) || 0), 0);
+                                                                            return totalQ > 0 ? `${totalQ.toLocaleString('en-US')} kg` : '-';
+                                                                        })()}
+                                                                    </td>
+                                                                    <td className="py-3 px-4 text-right text-[11px] font-black text-purple-700 whitespace-nowrap">
+                                                                        {filteredAll.reduce((sum, r) => sum + (parseFloat(r.billingAmount) || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                                    </td>
+                                                                    <td className="py-3 px-4 text-right text-[11px] font-black text-rose-600 whitespace-nowrap">
+                                                                        {filteredAll.reduce((sum, r) => sum + (parseFloat(r.amount) || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                                    </td>
+                                                                    <td className="py-3 px-4 text-right text-[11px] font-black text-emerald-600 whitespace-nowrap">
+                                                                        {filteredAll.reduce((sum, r) => sum + (parseFloat(r.discount) || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                                    </td>
+                                                                    <td className="py-3 px-4 text-right text-[11px] font-black text-gray-900 whitespace-nowrap">
+                                                                        {filteredAll[filteredAll.length - 1].runningBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                                    </td>
+                                                                </tr>
+                                                            </tfoot>
                                                         )}
-                                                    </tbody>
-                                                </table>
+                                                    </table>
+                                                ) : (
+                                                    <table className="cnf-table">
+                                                        <thead>
+                                                            <tr className="cnf-table-header-row bg-gray-50">
+                                                                <th className="cnf-table-header py-3 px-4 text-left font-bold uppercase tracking-widest text-[9px]">Date</th>
+                                                                <th className="cnf-table-header py-3 px-4 text-left font-bold uppercase tracking-widest text-[9px]">LC No</th>
+                                                                <th className="cnf-table-header py-3 px-4 text-left font-bold uppercase tracking-widest text-[9px]">Importer</th>
+                                                                <th className="cnf-table-header py-3 px-4 text-left font-bold uppercase tracking-widest text-[9px]">Product</th>
+                                                                <th className="cnf-table-header py-3 px-4 text-left font-bold uppercase tracking-widest text-[9px]">Port</th>
+                                                                <th className="cnf-table-header py-3 px-4 text-right font-bold uppercase tracking-widest text-[9px]">QTY</th>
+                                                                <th className="cnf-table-header py-3 px-4 text-center font-bold uppercase tracking-widest text-[9px]">Truck</th>
+                                                                <th className="cnf-table-header py-3 px-4 text-right font-bold uppercase tracking-widest text-[9px]">Billing Amount</th>
+                                                                <th className="cnf-table-header py-3 px-4 text-left font-bold uppercase tracking-widest text-[9px]">Payment Method</th>
+                                                                <th className="cnf-table-header py-3 px-4 text-left font-bold uppercase tracking-widest text-[9px]">Reference / Bank</th>
+                                                                <th className="cnf-table-header py-3 px-4 text-right font-bold uppercase tracking-widest text-[9px]">Amount</th>
+                                                                <th className="cnf-table-header py-3 px-4 text-right font-bold uppercase tracking-widest text-[9px]">Discount</th>
+                                                                <th className="cnf-table-header py-3 px-4 text-right font-bold uppercase tracking-widest text-[9px]">Balance</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody className="cnf-table-body">
+                                                            {filteredAll.map((row, idx) => (
+                                                                <tr key={idx} className="cnf-table-row hover:bg-gray-50/50 transition-colors">
+                                                                    <td className="cnf-table-cell py-3 px-4 whitespace-nowrap text-[11px] font-medium text-gray-500">{formatDate(row.date)}</td>
+                                                                    <td className="cnf-table-cell py-3 px-4 text-[11px] font-bold text-blue-600">{row.lcNo}</td>
+                                                                    <td className="cnf-table-cell py-3 px-4 text-[11px] font-medium text-gray-700 truncate max-w-[120px]">{row.importer}</td>
+                                                                    <td className="cnf-table-cell py-3 px-4 text-[11px] font-medium text-gray-700 truncate max-w-[120px]">{row.product}</td>
+                                                                    <td className="cnf-table-cell py-3 px-4 text-[11px] font-medium text-gray-600">{row.port || '-'}</td>
+                                                                    <td className="cnf-table-cell py-3 px-4 text-right text-[11px] font-medium text-gray-600 whitespace-nowrap">
+                                                                        {parseFloat(row.qty) > 0 ? `${parseFloat(row.qty).toLocaleString('en-US')} kg` : '-'}
+                                                                    </td>
+                                                                    <td className="cnf-table-cell py-3 px-4 text-center text-[11px] font-medium text-gray-600 whitespace-nowrap">
+                                                                        {row.truck && row.truck !== '-' ? row.truck : (row.truckCount && row.truckCount !== '-' ? row.truckCount : '-')}
+                                                                    </td>
+                                                                    <td className="cnf-table-cell py-3 px-4 text-right text-[11px] font-bold text-gray-900">
+                                                                        {row.billingAmount > 0 ? row.billingAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '-'}
+                                                                    </td>
+                                                                    <td className="cnf-table-cell py-3 px-4 text-[11px] font-medium text-gray-600 uppercase tracking-wider">{row.method}</td>
+                                                                    <td className="cnf-table-cell py-3 px-4 text-[11px] font-medium text-gray-600 truncate max-w-[150px]">{row.bankName || row.reference || '-'}</td>
+                                                                    <td className="cnf-table-cell py-3 px-4 text-right text-[11px] font-black text-rose-600">
+                                                                        {row.amount > 0 ? row.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '-'}
+                                                                    </td>
+                                                                    <td className="cnf-table-cell py-3 px-4 text-right text-[11px] font-bold text-emerald-600">
+                                                                        {row.discount > 0 ? row.discount.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '-'}
+                                                                    </td>
+                                                                    <td className="cnf-table-cell py-3 px-4 text-right text-[11px] font-black text-gray-900 bg-gray-50/30">
+                                                                        {row.runningBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                                                    </td>
+                                                                </tr>
+                                                            ))}
+                                                            {filteredAll.length === 0 && (
+                                                                <tr>
+                                                                    <td colSpan="13" className="py-20 text-center text-gray-400">
+                                                                        <div className="flex flex-col items-center justify-center gap-3">
+                                                                            <BoxIcon className="w-12 h-12 opacity-20" />
+                                                                            <p className="text-sm font-medium uppercase tracking-widest opacity-50">No ledger entries found</p>
+                                                                        </div>
+                                                                    </td>
+                                                                </tr>
+                                                            )}
+                                                        </tbody>
+                                                    </table>
+                                                )}
                                             </div>
                                             <div className="block md:hidden space-y-3">
                                                 {filteredAll.length > 0 ? (
@@ -2943,7 +3057,7 @@ const CnF = ({
                     if (!viewData) return;
                     const agentInfo = { name: viewData.name, cnfId: viewData.cnfId, phone: viewData.phone };
                     if (historyViewMode === 'earnings') {
-                        generateCnFHistoryReportPDF(filteredHistory, agentInfo, historyFilters);
+                        generateCnFHistoryReportPDF(displayedHistory, agentInfo, historyFilters);
                     } else if (historyViewMode === 'expense') {
                         generateCnFExpenseReportPDF(filteredExpenses, agentInfo, historyFilters);
                     } else if (historyViewMode === 'payments') {
@@ -2955,7 +3069,7 @@ const CnF = ({
                 onExportExcel={() => {
                     if (!viewData) return;
                     const agentInfo = { name: viewData.name, cnfId: viewData.cnfId, phone: viewData.phone };
-                    const data = historyViewMode === 'earnings' ? filteredHistory :
+                    const data = historyViewMode === 'earnings' ? displayedHistory :
                                  historyViewMode === 'expense' ? filteredExpenses :
                                  historyViewMode === 'payments' ? filteredPayments : filteredAll;
                     generateCnFHistoryExcel(historyViewMode, data, agentInfo, historyFilters);

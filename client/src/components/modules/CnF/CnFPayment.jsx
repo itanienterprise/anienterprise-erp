@@ -13,22 +13,7 @@ import axios from '../../../utils/api';
 import { queryClient } from '../../../utils/queryClient';
 import { getSocket } from '../../../utils/socket';
 import { watchAndScrollToHighlight } from '../../../utils/notifNavigation';
-
-const toYYYYMMDD = (dateVal) => {
-    if (!dateVal) return '';
-    if (typeof dateVal === 'string') {
-        if (/^\d{4}-\d{2}-\d{2}$/.test(dateVal)) return dateVal;
-        if (dateVal.length >= 10 && /^\d{4}-\d{2}-\d{2}/.test(dateVal)) {
-            return dateVal.slice(0, 10);
-        }
-    }
-    const d = new Date(dateVal);
-    if (isNaN(d.getTime())) return '';
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
-};
+import { toYYYYMMDD, allocateAgentPayments, computeAgentCnfBalance } from '../../../utils/cnfBalanceHelper';
 
 const formatFirstName = (nameStr) => {
     if (!nameStr) return '';
@@ -558,71 +543,18 @@ const CnFPayment = ({ currentUser: propCurrentUser, addNotification, highlightId
     };
 
     const getEarningsWithStatus = (historyRecords, paymentRecords) => {
-        // Initialize remaining due for each history record
-        const records = historyRecords.map(row => ({
-            ...row,
-            remainingDue: parseFloat(row.totalCommission) || 0
-        }));
+        const earningRows = historyRecords.filter(r => r.type !== 'expense');
+        const expenseRows = historyRecords
+            .filter(r => r.type === 'expense')
+            .map(r => ({ ...r, amount: parseFloat(r.totalCommission) || 0 }));
 
-        // Sort by date ascending to process chronologically
-        records.sort((a, b) => new Date(a.date) - new Date(b.date));
+        const { earningsWithStatus, expensesWithStatus } = allocateAgentPayments(
+            earningRows,
+            expenseRows,
+            paymentRecords
+        );
 
-        // Create a copy of payment records with remaining amount
-        const payments = paymentRecords.map(p => ({
-            ...p,
-            remainingAmount: (parseFloat(p.amount) || 0) + (parseFloat(p.discount) || 0)
-        })).sort((a, b) => new Date(a.date) - new Date(b.date));
-
-        const normalizeLc = (lc) => String(lc || '').replace(/\s+/g, '').toLowerCase().trim();
-
-        // 0. Direct Date Range matching
-        payments.forEach(p => {
-            if (p.billFrom && p.billTo) {
-                const fromDateStr = toYYYYMMDD(p.billFrom);
-                const toDateStr = toYYYYMMDD(p.billTo);
-
-                let totalCleared = 0;
-                records.forEach(r => {
-                    const rDateStr = toYYYYMMDD(r.date);
-                    if (rDateStr && rDateStr >= fromDateStr && rDateStr <= toDateStr) {
-                        totalCleared += r.remainingDue;
-                        r.remainingDue = 0;
-                    }
-                });
-                p.remainingAmount = Math.max(0, p.remainingAmount - totalCleared);
-            }
-        });
-
-        // 1. Direct LC reference matching
-        payments.forEach(p => {
-            const refNorm = normalizeLc(p.reference);
-            if (refNorm) {
-                const matches = records.filter(r => normalizeLc(r.lcNo) === refNorm);
-                for (const r of matches) {
-                    if (r.remainingDue > 0 && p.remainingAmount > 0) {
-                        const allocated = Math.min(r.remainingDue, p.remainingAmount);
-                        r.remainingDue -= allocated;
-                        p.remainingAmount -= allocated;
-                    }
-                }
-            }
-        });
-
-        // 2. FIFO matching for leftover payment amounts
-        payments.forEach(p => {
-            if (p.remainingAmount > 0) {
-                for (const r of records) {
-                    if (r.remainingDue > 0) {
-                        const allocated = Math.min(r.remainingDue, p.remainingAmount);
-                        r.remainingDue -= allocated;
-                        p.remainingAmount -= allocated;
-                        if (p.remainingAmount <= 0) break;
-                    }
-                }
-            }
-        });
-
-        return records;
+        return [...earningsWithStatus, ...expensesWithStatus];
     };
 
     const displayBalance = useMemo(() => {
@@ -695,127 +627,10 @@ const CnFPayment = ({ currentUser: propCurrentUser, addNotification, highlightId
 
             setBanks(allBanks);
 
-            const cnfsWithBalance = allCnfs.map(cnf => {
-                const targetName = (cnf.name || '').toLowerCase().trim();
-
-                // 1. Earned from Stock (LC Arrivals)
-                const stockEarned = allStock.reduce((acc, record) => {
-                    const recordIndCnF = (record.indianCnF || '').toLowerCase().trim();
-                    const recordBdCnF = (record.bdCnF || '').toLowerCase().trim();
-
-                    const isMatch = cnf.type === 'Indian'
-                        ? recordIndCnF === targetName
-                        : cnf.type === 'BD'
-                            ? recordBdCnF === targetName
-                            : (recordIndCnF === targetName || recordBdCnF === targetName);
-
-                    if (isMatch) {
-                        const status = (record.status || '').toLowerCase();
-                        if (status.includes('requested') || status.includes('rejected')) return acc;
-
-                        if (recordIndCnF === targetName && record.indCnFCost !== undefined && record.indCnFCost !== null && record.indCnFCost !== '') {
-                            return acc + (parseFloat(record.indCnFCost) || 0);
-                        } else if (recordBdCnF === targetName && record.bdCnFCost !== undefined && record.bdCnFCost !== null && record.bdCnFCost !== '') {
-                            return acc + (parseFloat(record.bdCnFCost) || 0);
-                        }
-
-                        let commission = parseFloat(cnf.commission) || 0;
-                        if (recordIndCnF === targetName && record.indCnFComm !== undefined && record.indCnFComm !== null && record.indCnFComm !== '') {
-                            commission = parseFloat(record.indCnFComm);
-                        } else if (recordBdCnF === targetName && record.bdCnFComm !== undefined && record.bdCnFComm !== null && record.bdCnFComm !== '') {
-                            commission = parseFloat(record.bdCnFComm);
-                        }
-
-                        const rawUom = recordIndCnF === targetName
-                            ? (record.indCnFUom || record.uom || cnf.uom || cnf.commissionType || 'QTY')
-                            : (record.bdCnFUom || record.uom || cnf.uom || cnf.commissionType || 'QTY');
-                        const uom = typeof rawUom === 'string' ? rawUom.toUpperCase() : 'QTY';
-
-                        if (uom === 'QTY') {
-                            const qty = !isNaN(parseFloat(record.totalLcQuantity)) ? parseFloat(record.totalLcQuantity) : (!isNaN(parseFloat(record.quantity)) ? parseFloat(record.quantity) : (parseFloat(record.inHouseQuantity) || 0));
-                            return acc + (qty * commission);
-                        } else if (uom === 'BAG') {
-                            const bag = !isNaN(parseFloat(record.totalLcPacket)) ? parseFloat(record.totalLcPacket) : (!isNaN(parseFloat(record.packet)) ? parseFloat(record.packet) : (parseFloat(record.inHousePacket) || 0));
-                            return acc + (bag * commission);
-                        } else if (uom === 'TRUCK') {
-                            const truckCount = !isNaN(parseFloat(record.totalLcTruck)) ? parseFloat(record.totalLcTruck) : (parseFloat(record.truckNo) || 1);
-                            return acc + (truckCount * commission);
-                        } else {
-                            return acc + commission;
-                        }
-                    }
-                    return acc;
-                }, 0);
-
-                // 2. Earned from Border Sales
-                const salesEarned = allSales.reduce((acc, sale) => {
-                    const sTypeLow = (sale.saleType || '').toLowerCase().trim();
-                    const isBorder = sTypeLow === 'border' || sTypeLow === 'border sale' || (sale.invoiceNo || '').startsWith('BS');
-                    if (!isBorder) return acc;
-
-                    // Skip rejected sales
-                    if (sale.status && sale.status.toLowerCase().includes('rejected')) return acc;
-
-                    const saleIndCnF = (sale.indianCnF || '').toLowerCase().trim();
-                    const saleBdCnf = (sale.bdCnf || '').toLowerCase().trim();
-
-                    const isMatch = cnf.type === 'Indian'
-                        ? saleIndCnF === targetName
-                        : cnf.type === 'BD'
-                            ? saleBdCnf === targetName
-                            : (saleIndCnF === targetName || saleBdCnf === targetName);
-
-                    if (isMatch) {
-                        let totalSaleComm = 0;
-                        const isIndian = cnf.type === 'Indian' || (saleIndCnF === targetName);
-
-                        if (isIndian && sale.indCommissionTotal) {
-                            totalSaleComm = parseFloat(sale.indCommissionTotal) || 0;
-                        } else if (!isIndian && sale.bdCommissionTotal) {
-                            totalSaleComm = parseFloat(sale.bdCommissionTotal) || 0;
-                        } else {
-                            // Fallback to default calculation if no sale-specific commission exists
-                            const commissionFactor = parseFloat(cnf.commission) || 0;
-                            const uom = (typeof cnf.uom === 'string' ? cnf.uom : (cnf.commissionType || 'QTY')).toUpperCase();
-
-                            (sale.items || []).forEach(item => {
-                                (item.brandEntries || []).forEach(entry => {
-                                    if (uom === 'QTY') {
-                                        totalSaleComm += (parseFloat(entry.quantity) || 0) * commissionFactor;
-                                    } else if (uom === 'TRUCK') {
-                                        totalSaleComm += (parseFloat(entry.truck) || 1) * commissionFactor;
-                                    } else {
-                                        totalSaleComm += commissionFactor;
-                                    }
-                                });
-                            });
-                        }
-                        return acc + totalSaleComm;
-                    }
-                    return acc;
-                }, 0);
-
-                // 3. Subtract Payments (including discount) - only completed/approved payments
-                const paid = allPayments.reduce((acc, payment) => {
-                    const pStatus = (payment.status || '').toLowerCase();
-                    if (pStatus === 'requested' || pStatus === 'rejected') return acc;
-                    if (payment.cnfId === cnf._id) {
-                        return acc + (parseFloat(payment.amount) || 0) + (parseFloat(payment.discount) || 0);
-                    }
-                    return acc;
-                }, 0);
-
-                // 4. Earned from LC Expenses
-                const expenseEarned = allExpenses.reduce((acc, exp) => {
-                    const expCnF = (exp.cnfAgent || '').toLowerCase().trim();
-                    if (expCnF === targetName && exp.type === 'bill') {
-                        return acc + (parseFloat(exp.amount) || 0);
-                    }
-                    return acc;
-                }, 0);
-
-                return { ...cnf, totalBalance: stockEarned + salesEarned + expenseEarned - paid };
-            });
+            const cnfsWithBalance = allCnfs.map(cnf => ({
+                ...cnf,
+                totalBalance: computeAgentCnfBalance({ cnf, allStock, allSales, allPayments, allExpenses })
+            }));
 
             setRawStock(allStock);
             setRawSales(allSales);

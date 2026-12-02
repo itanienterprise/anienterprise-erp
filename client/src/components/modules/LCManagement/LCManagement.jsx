@@ -190,8 +190,7 @@ const isStockLcMatch = (s, targetLc, lcRecord) => {
     return true;
 };
 
-export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSalesRecords = [], gpRecords = [], lcExpenses = [], piRecordsRaw = [], ipRecordsRaw = [], lcRecords = [], onEdit, onEditAmendment, onDeleteAmendment, onUpdateDollarRate, canManage, canDelete, canDeleteAmendment, canAddBill, canEditBill, onRefresh, currentUser, marginReturns = [], showDetailsFirst = false, initialShowDetails = false, getLcEntryDetails, employeesFullNameMap, modalZIndex = 'z-[5000]' }) => {
-    const isAdmin = currentUser?.username === 'admin' || (currentUser?.role || '').toLowerCase() === 'admin';
+export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSalesRecords = [], gpRecords = [], lcExpenses = [], piRecordsRaw = [], ipRecordsRaw = [], lcRecords = [], onEdit, onEditAmendment, onDeleteAmendment, onUpdateDollarRate, canManage, canDelete, canDeleteAmendment, canAddBill, canEditBill, canDeleteBill, onRefresh, currentUser, marginReturns = [], showDetailsFirst = false, initialShowDetails = false, getLcEntryDetails, employeesFullNameMap, modalZIndex = 'z-[5000]' }) => {
     const [showConsumption, setShowConsumption] = useState(!(showDetailsFirst || initialShowDetails));
 
     useEffect(() => {
@@ -314,8 +313,8 @@ export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSales
     }, [showAddBillModal]);
 
     const handleDeleteBill = async (billId) => {
-        if (!isAdmin) {
-            alert('Forbidden: Only Admins are permitted to delete bills');
+        if (!canDeleteBill) {
+            alert('Forbidden: You do not have permission to delete bills');
             return;
         }
         if (!window.confirm('Are you sure you want to delete this bill?')) return;
@@ -628,12 +627,14 @@ export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSales
         records.sort((a, b) => new Date(a.date) - new Date(b.date));
 
         const payments = [];
+        const syncedExpenseIds = new Set();
 
         // 2.1. Payments from cnf-payments (Completed only)
         cnfPayments.forEach(p => {
             const status = (p.status || '').toLowerCase();
             if (status === 'requested' || status === 'rejected') return;
             if (p.cnfName && p.cnfName.toLowerCase().trim() === targetName) {
+                if (p.lcExpenseId) syncedExpenseIds.add(String(p.lcExpenseId));
                 payments.push({
                     id: p._id,
                     amount: (parseFloat(p.amount) || 0) + (parseFloat(p.discount) || 0),
@@ -647,7 +648,9 @@ export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSales
         });
 
         // 2.2. Payments from lcExpenses (where expenseHead === 'C&F Commission' and type !== 'bill')
+        // Skip entries already synced to cnf-payments to avoid double counting
         lcExpenses.forEach(exp => {
+            if (syncedExpenseIds.has(String(exp._id))) return;
             const expCnF = (exp.cnfAgent || '').toLowerCase().trim();
             if (expCnF === targetName && exp.type !== 'bill' && exp.expenseHead === 'C&F Commission') {
                 payments.push({
@@ -667,6 +670,7 @@ export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSales
         const paymentAllocations = {};
 
         const allocate = (p, r, amt) => {
+            if (amt <= 0) return;
             r.remainingDue -= amt;
             p.remainingAmount -= amt;
             const rLcClean = cleanLc(r.lcNo);
@@ -683,8 +687,8 @@ export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSales
 
                 records.forEach(r => {
                     const rDateStr = toYYYYMMDD(r.date);
-                    if (rDateStr && rDateStr >= fromStr && rDateStr <= toStr) {
-                        const amt = r.remainingDue;
+                    if (rDateStr && rDateStr >= fromStr && rDateStr <= toStr && r.remainingDue > 0 && p.remainingAmount > 0) {
+                        const amt = Math.min(r.remainingDue, p.remainingAmount);
                         allocate(p, r, amt);
                     }
                 });
@@ -1661,7 +1665,7 @@ export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSales
 
     bills.forEach(b => {
         const isCnf = b.billHead === 'C&F Bill' || b.billHead === 'C&F Commission';
-        if (isCnf && b.name) {
+        if (isCnf && b.name && !b.isDbRecord) {
             const cleanName = b.name.trim().toUpperCase();
             if (!cnfGroupMap[cleanName]) {
                 cnfGroupMap[cleanName] = {
@@ -3180,22 +3184,22 @@ export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSales
                                                                     {bill.isDbRecord && canEditBill && (
                                                                         <button
                                                                             onClick={() => handleOpenEditBillModal(bill)}
-                                                                            className="text-gray-400 hover:text-blue-600 transition-colors"
+                                                                            className="text-gray-400 hover:text-blue-600 transition-colors cursor-pointer"
                                                                             title="Edit Bill"
                                                                         >
                                                                             <EditIcon className="w-4.5 h-4.5" />
                                                                         </button>
                                                                     )}
-                                                                    {bill.isDbRecord && isAdmin && (
+                                                                    {bill.isDbRecord && canDeleteBill && (
                                                                         <button
                                                                             onClick={() => handleDeleteBill(bill._id)}
-                                                                            className="text-gray-400 hover:text-red-650 transition-colors"
+                                                                            className="text-gray-400 hover:text-red-600 transition-colors cursor-pointer"
                                                                             title="Delete Bill"
                                                                         >
                                                                             <TrashIcon className="w-4.5 h-4.5" />
                                                                         </button>
                                                                     )}
-                                                                    {(!bill.isDbRecord || (!canEditBill && !isAdmin)) && (
+                                                                    {(!bill.isDbRecord || (!canEditBill && !canDeleteBill)) && (
                                                                         <span className="text-gray-300 font-sans font-medium select-none">-</span>
                                                                     )}
                                                                 </div>
@@ -3352,7 +3356,7 @@ export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSales
                                                                         }
                                                                     </span>
                                                                 </div>
-                                                                {bill.isDbRecord && (canEditBill || isAdmin) && (
+                                                                {bill.isDbRecord && (canEditBill || canDeleteBill) && (
                                                                     <div className="flex justify-end items-center gap-2 pt-2 border-t border-gray-100 mt-2">
                                                                         {canEditBill && (
                                                                             <button
@@ -3363,7 +3367,7 @@ export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSales
                                                                                 <span>Edit Bill</span>
                                                                             </button>
                                                                         )}
-                                                                        {isAdmin && (
+                                                                        {canDeleteBill && (
                                                                             <button
                                                                                 onClick={(e) => { e.stopPropagation(); handleDeleteBill(bill._id); }}
                                                                                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-[10px] font-bold transition-all transform active:scale-95 cursor-pointer"
@@ -6104,6 +6108,7 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
     const canDelete = hasPermission(currentUser, 'lcManagement', 'delete');
     const canSpecial = hasPermission(currentUser, 'lcManagement', 'special');
     const canSpecialEdit = hasPermission(currentUser, 'lcManagement', 'specialEdit');
+    const canDeleteBill = hasPermission(currentUser, 'lcManagement', 'deleteBill');
     const canEditLcReceive = hasPermission(currentUser, 'lcManagement', 'editLcReceive');
     const canEditDollarRate = hasPermission(currentUser, 'lcManagement', 'editDollarRate');
     const canDeleteAmendment = hasPermission(currentUser, 'lcManagement', 'deleteAmendment');
@@ -14226,6 +14231,7 @@ style={
                     canManageSpecial={canSpecialAccess}
                     canAddBill={canSpecial}
                     canEditBill={canSpecialEdit}
+                    canDeleteBill={canDeleteBill}
                     onRefresh={fetchInitialData}
                     currentUser={currentUser}
                     marginReturns={marginReturns}
