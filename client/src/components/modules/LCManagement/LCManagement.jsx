@@ -190,6 +190,78 @@ const isStockLcMatch = (s, targetLc, lcRecord) => {
     return true;
 };
 
+/**
+ * Resolve a single stock record's own received quantity in kg (ignoring header-level
+ * totalLcQuantity which holds the combined submission sum and causes double-counting
+ * across multi-truck/edited entries).
+ */
+const getStockRecordOwnQtyKg = (s, parseNumFn) => {
+    const itemSubtotal = (s.entries || []).reduce((iSum, item) => iSum + parseNumFn(item.inHouseQuantity || item.quantity), 0);
+    if (itemSubtotal > 0) return itemSubtotal;
+    const inHouse = parseNumFn(s.inHouseQuantity);
+    if (inHouse > 0) return inHouse;
+    const qty = parseNumFn(s.quantity);
+    if (qty > 0) return qty;
+    return 0;
+};
+
+const sumStockReceiveQtyKg = (stocks, parseNumFn) => {
+    let total = 0;
+    const legacySeen = new Set();
+    (stocks || []).forEach(s => {
+        const ownQty = getStockRecordOwnQtyKg(s, parseNumFn);
+        if (ownQty > 0) {
+            total += ownQty;
+            return;
+        }
+        const lcTotal = parseNumFn(s.totalLcQuantity);
+        if (lcTotal > 0) {
+            const rawDate = s.date || s.receiveDate || s.createdAt || '';
+            const dateStr = typeof rawDate === 'string' && rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
+            const legacyKey = `${dateStr}_${lcTotal}`;
+            if (!legacySeen.has(legacyKey)) {
+                legacySeen.add(legacyKey);
+                total += lcTotal;
+            }
+        }
+    });
+    return total;
+};
+
+const sumProductStockReceiveQtyKg = (stocks, pName, parseNumFn, matchFn = isProductMatch) => {
+    let total = 0;
+    const legacySeen = new Set();
+    (stocks || []).forEach(s => {
+        if (s.entries && s.entries.length > 0) {
+            const matchingEntries = s.entries.filter(item => {
+                const itemPName = item.productName || s.productName || s.product || '';
+                return !pName || matchFn(pName, itemPName);
+            });
+            total += matchingEntries.reduce((iSum, item) => iSum + parseNumFn(item.inHouseQuantity || item.quantity), 0);
+            return;
+        }
+        const rootPName = s.productName || s.product || '';
+        if (!pName || matchFn(pName, rootPName)) {
+            const ownQty = parseNumFn(s.inHouseQuantity) || parseNumFn(s.quantity);
+            if (ownQty > 0) {
+                total += ownQty;
+                return;
+            }
+            const lcTotal = parseNumFn(s.totalLcQuantity);
+            if (lcTotal > 0) {
+                const rawDate = s.date || s.receiveDate || s.createdAt || '';
+                const dateStr = typeof rawDate === 'string' && rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
+                const legacyKey = `${dateStr}_${lcTotal}`;
+                if (!legacySeen.has(legacyKey)) {
+                    legacySeen.add(legacyKey);
+                    total += lcTotal;
+                }
+            }
+        }
+    });
+    return total;
+};
+
 export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSalesRecords = [], gpRecords = [], lcExpenses = [], piRecordsRaw = [], ipRecordsRaw = [], lcRecords = [], onEdit, onEditAmendment, onDeleteAmendment, onUpdateDollarRate, canManage, canDelete, canDeleteAmendment, canAddBill, canEditBill, canDeleteBill, onRefresh, currentUser, marginReturns = [], showDetailsFirst = false, initialShowDetails = false, getLcEntryDetails, employeesFullNameMap, modalZIndex = 'z-[5000]' }) => {
     const [showConsumption, setShowConsumption] = useState(!(showDetailsFirst || initialShowDetails));
 
@@ -754,34 +826,45 @@ export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSales
     const receiptsMap = {};
     allStockRecords
         .filter(s => isStockLcMatch(s, lcNoClean, data) && isAcceptedStock(s))
-        .forEach(s => {
+        .forEach((s, idx) => {
             // Ensure date key is just the day, so milliseconds in createdAt don't break grouping
             const rawDate = s.date || s.receiveDate || s.createdAt || '';
             const dateStr = typeof rawDate === 'string' && rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
 
-            // Group by date, and total quantity or truck to merge split records from the same transaction
-            const groupVal = s.totalLcQuantity || s.billOfEntry || s.totalLcTruck || s.truckNo || s.truck || 'single';
-            const key = `${dateStr}_${groupVal}`;
+            const rawTruckStr = String(s.truckNo !== undefined && s.truckNo !== null && String(s.truckNo).trim() !== '' ? s.truckNo : (s.truck || '')).trim();
+            const totalLcTruckNum = parseFloat(s.totalLcTruck) || 0;
+            const ownQty = getStockRecordOwnQtyKg(s, parseNum);
+            const fallbackTotalQty = ownQty > 0 ? 0 : parseNum(s.totalLcQuantity);
+
+            // Group multiple brand entries belonging to the same truck plate on the same day;
+            // never key on or take totalLcQuantity when the record carries its own quantity.
+            let key;
+            if (ownQty > 0) {
+                const isVehiclePlate = rawTruckStr && rawTruckStr !== '-' && rawTruckStr !== '0' && !/^\d+(\.\d+)?$/.test(rawTruckStr);
+                key = isVehiclePlate
+                    ? `${dateStr}_plate_${rawTruckStr.toUpperCase()}`
+                    : `${dateStr}_rec_${s._id || idx}`;
+            } else {
+                const legacyGroupVal = s.totalLcQuantity || s.billOfEntry || s.totalLcTruck || rawTruckStr || 'single';
+                key = `${dateStr}_legacy_${legacyGroupVal}`;
+            }
+
+            let truckNumeric = 0;
+            let truckDisplay = '-';
+            if (rawTruckStr && rawTruckStr !== '-' && rawTruckStr !== '0') {
+                if (/^\d+(\.\d+)?$/.test(rawTruckStr)) {
+                    const parsed = parseFloat(rawTruckStr);
+                    truckNumeric = parsed > 0 ? parsed : 0;
+                } else {
+                    truckNumeric = 1;
+                }
+                truckDisplay = rawTruckStr;
+            } else if (totalLcTruckNum > 0 && (s.truckNo === undefined || s.truckNo === null || String(s.truckNo).trim() === '')) {
+                truckNumeric = totalLcTruckNum;
+                truckDisplay = String(totalLcTruckNum);
+            }
 
             if (!receiptsMap[key]) {
-                const itemSubtotal = (s.entries || []).reduce((iSum, item) => iSum + parseNum(item.inHouseQuantity || item.quantity), 0);
-                const rawTruckStr = String(s.truckNo !== undefined && s.truckNo !== null && String(s.truckNo).trim() !== '' ? s.truckNo : (s.truck || '')).trim();
-                const totalLcTruckNum = parseFloat(s.totalLcTruck) || 0;
-
-                let truckNumeric = 0;
-                let truckDisplay = '-';
-                if (rawTruckStr && rawTruckStr !== '-' && rawTruckStr !== '0') {
-                    const parsed = parseFloat(rawTruckStr);
-                    truckNumeric = !isNaN(parsed) && parsed > 0 ? parsed : (totalLcTruckNum || 1);
-                    truckDisplay = rawTruckStr;
-                } else if (totalLcTruckNum > 0 && (s.truckNo === undefined || s.truckNo === null)) {
-                    truckNumeric = totalLcTruckNum;
-                    truckDisplay = String(totalLcTruckNum);
-                } else {
-                    truckNumeric = 0;
-                    truckDisplay = '-';
-                }
-
                 receiptsMap[key] = {
                     date: rawDate,
                     importer: s.importer || data.importer,
@@ -789,7 +872,7 @@ export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSales
                     product: s.productName || data.productName,
                     truck: truckDisplay,
                     truckCount: truckNumeric,
-                    quantity: parseNum(s.totalLcQuantity) || itemSubtotal || parseNum(s.inHouseQuantity) || parseNum(s.quantity),
+                    quantity: ownQty > 0 ? ownQty : fallbackTotalQty,
                     source: 'LC Receive',
                     _products: new Set([s.productName || data.productName])
                 };
@@ -798,9 +881,8 @@ export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSales
                 if (receiptsMap[key]._products.size > 1) {
                     receiptsMap[key].product = 'Multiple Products';
                 }
-                // If the group doesn't have a totalLcQuantity, accumulate the individual pieces
-                if (!s.totalLcQuantity) {
-                    receiptsMap[key].quantity += parseNum(s.inHouseQuantity) || parseNum(s.quantity);
+                if (ownQty > 0) {
+                    receiptsMap[key].quantity += ownQty;
                 }
             }
         });
@@ -947,25 +1029,10 @@ export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSales
         const openingValue = parseFloat(data.totalAmount) || 0;
 
         // Calculate receipts
-        const receiptsMapForBalance = {};
-        allStockRecords
-            .filter(s => isStockLcMatch(s, lcNoClean, data) && isAcceptedStock(s))
-            .forEach(s => {
-                const rawDate = s.date || s.receiveDate || s.createdAt || '';
-                const dateStr = typeof rawDate === 'string' && rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
-                const groupVal = s.totalLcQuantity || s.billOfEntry || s.totalLcTruck || s.truckNo || s.truck || 'single';
-                const key = `${dateStr}_${groupVal}`;
-
-                if (!receiptsMapForBalance[key]) {
-                    const itemSubtotal = (s.entries || []).reduce((iSum, item) => iSum + parseNum(item.inHouseQuantity || item.quantity), 0);
-                    receiptsMapForBalance[key] = parseNum(s.totalLcQuantity) || itemSubtotal || parseNum(s.inHouseQuantity) || parseNum(s.quantity);
-                } else {
-                    if (!s.totalLcQuantity) {
-                        receiptsMapForBalance[key] += parseNum(s.inHouseQuantity) || parseNum(s.quantity);
-                    }
-                }
-            });
-        const receivedQtyKg = Object.values(receiptsMapForBalance).reduce((sum, qty) => sum + qty, 0);
+        const receivedQtyKg = sumStockReceiveQtyKg(
+            allStockRecords.filter(s => isStockLcMatch(s, lcNoClean, data) && isAcceptedStock(s)),
+            parseNum
+        );
 
         const borderSaleQtyKg = allSalesRecords
             .filter(s => {
@@ -1011,35 +1078,11 @@ export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSales
         };
 
         const getProductReceivedQtyKg = (pName) => {
-            const receiptsMap = {};
-            allStockRecords
-                .filter(s => isLcMatch(s.lcNo, lcNoClean) && isAcceptedStock(s))
-                .forEach(s => {
-                    const rawDate = s.date || s.receiveDate || s.createdAt || '';
-                    const dateStr = typeof rawDate === 'string' && rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
-                    const groupVal = s.totalLcQuantity || s.billOfEntry || s.totalLcTruck || s.truckNo || s.truck || 'single';
-                    const key = `${dateStr}_${groupVal}`;
-
-                    if (s.entries && s.entries.length > 0) {
-                        const matchingEntries = s.entries.filter(item => {
-                            const itemPName = item.productName || s.productName || s.product || '';
-                            return !pName || isProductMatch(pName, itemPName);
-                        });
-                        const itemQty = matchingEntries.reduce((iSum, item) => iSum + parseNum(item.inHouseQuantity || item.quantity), 0);
-                        receiptsMap[key] = (receiptsMap[key] || 0) + itemQty;
-                    } else {
-                        const rootPName = s.productName || s.product || '';
-                        if (!pName || isProductMatch(pName, rootPName)) {
-                            const itemQty = parseNum(s.totalLcQuantity) || parseNum(s.inHouseQuantity) || parseNum(s.quantity);
-                            if (!receiptsMap[key]) {
-                                receiptsMap[key] = itemQty;
-                            } else if (!s.totalLcQuantity) {
-                                receiptsMap[key] += itemQty;
-                            }
-                        }
-                    }
-                });
-            const rQty = Object.values(receiptsMap).reduce((sum, qty) => sum + qty, 0);
+            const rQty = sumProductStockReceiveQtyKg(
+                allStockRecords.filter(s => isLcMatch(s.lcNo, lcNoClean) && isAcceptedStock(s)),
+                pName,
+                parseNum
+            );
 
             const bQty = allSalesRecords
                 .filter(s => {
@@ -8959,23 +9002,7 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
             return matchesLc && isValidStatus && isBorder;
         });
 
-        const receiptsMapForBalance = {};
-        matchingStocks.forEach(s => {
-            const rawDate = s.date || s.receiveDate || s.createdAt || '';
-            const dateStr = typeof rawDate === 'string' && rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
-            const groupVal = s.totalLcQuantity || s.billOfEntry || s.totalLcTruck || s.truckNo || s.truck || 'single';
-            const key = `${dateStr}_${groupVal}`;
-
-            if (!receiptsMapForBalance[key]) {
-                const itemSubtotal = (s.entries || []).reduce((iSum, item) => iSum + parseNum(item.inHouseQuantity || item.quantity), 0);
-                receiptsMapForBalance[key] = parseNum(s.totalLcQuantity) || itemSubtotal || parseNum(s.inHouseQuantity) || parseNum(s.quantity);
-            } else {
-                if (!s.totalLcQuantity) {
-                    receiptsMapForBalance[key] += parseNum(s.inHouseQuantity) || parseNum(s.quantity);
-                }
-            }
-        });
-        const receivedQtyKg = Object.values(receiptsMapForBalance).reduce((sum, qty) => sum + qty, 0);
+        const receivedQtyKg = sumStockReceiveQtyKg(matchingStocks, parseNum);
 
         const borderSaleQtyKg = matchingBorderSales.reduce((sum, s) => {
             const itemSubtotal = (s.items || []).reduce((iSum, item) => {
@@ -9020,33 +9047,7 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
 
         const getProductReceivedQtyKg = (pName) => {
             // Stock Receipts
-            const receiptsMap = {};
-            matchingStocks.forEach(s => {
-                const rawDate = s.date || s.receiveDate || s.createdAt || '';
-                const dateStr = typeof rawDate === 'string' && rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
-                const groupVal = s.totalLcQuantity || s.billOfEntry || s.totalLcTruck || s.truckNo || s.truck || 'single';
-                const key = `${dateStr}_${groupVal}`;
-
-                if (s.entries && s.entries.length > 0) {
-                    const matchingEntries = s.entries.filter(item => {
-                        const itemPName = item.productName || s.productName || s.product || '';
-                        return !pName || isProductMatch(pName, itemPName);
-                    });
-                    const itemQty = matchingEntries.reduce((iSum, item) => iSum + parseNum(item.inHouseQuantity || item.quantity), 0);
-                    receiptsMap[key] = (receiptsMap[key] || 0) + itemQty;
-                } else {
-                    const rootPName = s.productName || s.product || '';
-                    if (!pName || isProductMatch(pName, rootPName)) {
-                        const itemQty = parseNum(s.totalLcQuantity) || parseNum(s.inHouseQuantity) || parseNum(s.quantity);
-                        if (!receiptsMap[key]) {
-                            receiptsMap[key] = itemQty;
-                        } else if (!s.totalLcQuantity) {
-                            receiptsMap[key] += itemQty;
-                        }
-                    }
-                }
-            });
-            const rQty = Object.values(receiptsMap).reduce((sum, qty) => sum + qty, 0);
+            const rQty = sumProductStockReceiveQtyKg(matchingStocks, pName, parseNum);
 
             // Border Sales
             const bQty = matchingBorderSales.reduce((sum, s) => {
@@ -9336,26 +9337,14 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
                 return parseNum(lc.updatedLcReceive);
             }
             const lcNoClean = cleanLc(lc.lcNo);
-            const receiptsMap = {};
-            (allStockRecords || [])
-                .filter(s => {
+            const totalStockReceive = sumStockReceiveQtyKg(
+                (allStockRecords || []).filter(s => {
                     const recordLcClean = cleanLc(s.lcNo);
                     const status = (s.status || '').toLowerCase();
                     return recordLcClean === lcNoClean && (status === 'accepted' || status === 'in stock');
-                })
-                .forEach(s => {
-                    const rawDate = s.date || s.receiveDate || s.createdAt || '';
-                    const dateStr = typeof rawDate === 'string' && rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
-                    const groupVal = s.totalLcQuantity || s.billOfEntry || s.totalLcTruck || s.truckNo || s.truck || 'single';
-                    const key = `${dateStr}_${groupVal}`;
-                    if (!receiptsMap[key]) {
-                        const itemSubtotal = (s.entries || []).reduce((iSum, item) => iSum + parseNum(item.inHouseQuantity || item.quantity), 0);
-                        receiptsMap[key] = parseNum(s.totalLcQuantity) || itemSubtotal || parseNum(s.inHouseQuantity) || parseNum(s.quantity);
-                    } else if (!s.totalLcQuantity) {
-                        receiptsMap[key] += parseNum(s.inHouseQuantity) || parseNum(s.quantity);
-                    }
-                });
-            const totalStockReceive = Object.values(receiptsMap).reduce((sum, q) => sum + q, 0);
+                }),
+                parseNum
+            );
 
             const totalBorderSales = (allSalesRecords || [])
                 .filter(s => {
@@ -12912,23 +12901,7 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
                                         const lcNoClean = cleanLc(record.lcNo);
 
                                         const matchingStocks = lcStockBalanceMap.get(lcNoClean) || [];
-                                        const receiptsMapForBalance = {};
-                                        matchingStocks.forEach(s => {
-                                            const rawDate = s.date || s.receiveDate || s.createdAt || '';
-                                            const dateStr = typeof rawDate === 'string' && rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
-                                            const groupVal = s.totalLcQuantity || s.billOfEntry || s.totalLcTruck || s.truckNo || s.truck || 'single';
-                                            const key = `${dateStr}_${groupVal}`;
-
-                                            if (!receiptsMapForBalance[key]) {
-                                                const itemSubtotal = (s.entries || []).reduce((iSum, item) => iSum + parseNum(item.inHouseQuantity || item.quantity), 0);
-                                                receiptsMapForBalance[key] = parseNum(s.totalLcQuantity) || itemSubtotal || parseNum(s.inHouseQuantity) || parseNum(s.quantity);
-                                            } else {
-                                                if (!s.totalLcQuantity) {
-                                                    receiptsMapForBalance[key] += parseNum(s.inHouseQuantity) || parseNum(s.quantity);
-                                                }
-                                            }
-                                        });
-                                        const receivedQtyKg = Object.values(receiptsMapForBalance).reduce((sum, qty) => sum + qty, 0);
+                                        const receivedQtyKg = sumStockReceiveQtyKg(matchingStocks, parseNum);
 
                                         // Border Sale: From indexed lcBorderSalesMap
                                         const matchingBorderSales = lcBorderSalesMap.get(lcNoClean) || [];
@@ -13325,31 +13298,15 @@ style={
                                                                                             const pAdjustedValueBdt = totalOpeningQtyKg > 0 ? (adj.adjustedTotalAmount * (pOpeningQtyKg / totalOpeningQtyKg)) : adj.adjustedTotalAmount;
                                                                                             const pTotalDollar = productDollarMap[idx] || 0;
 
-                                                                                            const pReceiptsMap = {};
-                                                                                            allStockRecords
-                                                                                                .filter(s => {
+                                                                                            const pReceivedQtyKg = sumProductStockReceiveQtyKg(
+                                                                                                allStockRecords.filter(s => {
                                                                                                     const matchesLc = isStockLcMatch(s, lcNoClean, record) && isAcceptedStock(s);
                                                                                                     const matchesProduct = String(s.productName || '').toLowerCase().trim() === String(p.productName || '').toLowerCase().trim();
                                                                                                     return matchesLc && matchesProduct;
-                                                                                                })
-                                                                                                .forEach(s => {
-                                                                                                    const rawDate = s.date || s.receiveDate || s.createdAt || '';
-                                                                                                    const dateStr = typeof rawDate === 'string' && rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
-                                                                                                    const groupVal = s.totalLcQuantity || s.billOfEntry || s.totalLcTruck || s.truckNo || s.truck || 'single';
-                                                                                                    const key = `${dateStr}_${groupVal}`;
-
-                                                                                                    const itemSubtotal = (s.entries || []).reduce((iSum, item) => iSum + (parseFloat(item.inHouseQuantity || item.quantity) || 0), 0);
-                                                                                                    const qty = parseFloat(s.totalLcQuantity) || itemSubtotal || parseFloat(s.inHouseQuantity) || parseFloat(s.quantity) || 0;
-
-                                                                                                    if (!pReceiptsMap[key]) {
-                                                                                                        pReceiptsMap[key] = qty;
-                                                                                                    } else {
-                                                                                                        if (!s.totalLcQuantity) {
-                                                                                                            pReceiptsMap[key] += qty;
-                                                                                                        }
-                                                                                                    }
-                                                                                                });
-                                                                                            const pReceivedQtyKg = Object.values(pReceiptsMap).reduce((sum, qty) => sum + qty, 0);
+                                                                                                }),
+                                                                                                '',
+                                                                                                (val) => parseFloat(val) || 0
+                                                                                            );
 
                                                                                             const pBorderSaleQtyKg = allSalesRecords
                                                                                                 .filter(s => {
@@ -13708,23 +13665,7 @@ style={
                                 const lcNoClean = cleanLc(record.lcNo);
 
                                 const matchingStocks = lcStockBalanceMap.get(lcNoClean) || [];
-                                const receiptsMapForBalance = {};
-                                matchingStocks.forEach(s => {
-                                    const rawDate = s.date || s.receiveDate || s.createdAt || '';
-                                    const dateStr = typeof rawDate === 'string' && rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
-                                    const groupVal = s.totalLcQuantity || s.billOfEntry || s.totalLcTruck || s.truckNo || s.truck || 'single';
-                                    const key = `${dateStr}_${groupVal}`;
-
-                                    if (!receiptsMapForBalance[key]) {
-                                        const itemSubtotal = (s.entries || []).reduce((iSum, item) => iSum + parseNum(item.inHouseQuantity || item.quantity), 0);
-                                        receiptsMapForBalance[key] = parseNum(s.totalLcQuantity) || itemSubtotal || parseNum(s.inHouseQuantity) || parseNum(s.quantity);
-                                    } else {
-                                        if (!s.totalLcQuantity) {
-                                            receiptsMapForBalance[key] += parseNum(s.inHouseQuantity) || parseNum(s.quantity);
-                                        }
-                                    }
-                                });
-                                const receivedQtyKg = Object.values(receiptsMapForBalance).reduce((sum, qty) => sum + qty, 0);
+                                const receivedQtyKg = sumStockReceiveQtyKg(matchingStocks, parseNum);
 
                                 // Border Sale: From indexed lcBorderSalesMap
                                 const matchingBorderSales = lcBorderSalesMap.get(lcNoClean) || [];
