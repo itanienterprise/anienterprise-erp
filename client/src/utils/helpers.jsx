@@ -223,6 +223,57 @@ export const buildCustomerBalanceIndex = (salesRecords = [], purchasesList = [],
 };
 
 // Calculate exact customer final balance across sales, payments, payToCustomer, purchases/purchaseReceives, and returns
+const isSaleBorder = (s, customerObj) => {
+    const sTypeLow = (s?.saleType || '').toLowerCase().trim();
+    const sInvUpper = (s?.invoiceNo || '').trim().toUpperCase();
+    return (
+        sTypeLow === 'border' ||
+        sTypeLow === 'border sale' ||
+        sInvUpper.startsWith('BS') ||
+        s?.isBorderSale === true ||
+        (customerObj?.customerType || s?.customerType || '').toLowerCase().includes('party')
+    ) && sTypeLow !== 'general' && sTypeLow !== 'warehouse';
+};
+
+const computeSaleEntryAmount = (s, entry, customerObj, fallbackRate = 0, fallbackAmt = 0) => {
+    const isBorderSale = isSaleBorder(s, customerObj);
+    const activeUOM = (entry?.uom || s?.uom || customerObj?.uom || (isBorderSale ? 'Truck' : 'QTY')).toString().toUpperCase();
+    const rate = parseFloat(
+        entry?.unitPrice !== undefined && entry?.unitPrice !== null && entry?.unitPrice !== ''
+            ? entry.unitPrice
+            : (entry?.rate ?? fallbackRate ?? 0)
+    ) || 0;
+
+    if (isBorderSale || activeUOM === 'TRUCK') {
+        const truckCount = parseFloat(entry?.truck ?? s?.truck ?? 1) || 1;
+        const amt =
+            parseFloat(entry?.originalAmount) ||
+            parseFloat(entry?.totalAmount !== undefined && entry?.totalAmount !== null && entry?.totalAmount !== '' ? entry.totalAmount : entry?.amount) ||
+            (rate > 0 ? truckCount * rate : 0) ||
+            fallbackAmt ||
+            0;
+        return Number(amt.toFixed(2));
+    }
+
+    if (activeUOM === 'BAG') {
+        const bagCount = parseFloat(entry?.bag ?? entry?.packet ?? s?.bag ?? s?.packet ?? 0) || 0;
+        const amt = (bagCount > 0 && rate > 0)
+            ? (bagCount * rate)
+            : (parseFloat(entry?.originalAmount) || parseFloat(entry?.totalAmount || entry?.amount) || fallbackAmt || 0);
+        return Number(amt.toFixed(2));
+    }
+
+    const qty =
+        parseFloat(entry?.originalQuantity) ||
+        ((parseFloat(entry?.quantity ?? entry?.qty) || 0) + (parseFloat(entry?.returnQty) || 0)) ||
+        parseFloat(entry?.quantity ?? entry?.qty) ||
+        0;
+    const amt = (qty > 0 && rate > 0)
+        ? (qty * rate)
+        : (parseFloat(entry?.originalAmount) || parseFloat(entry?.totalAmount || entry?.amount) || fallbackAmt || 0);
+    return Number(amt.toFixed(2));
+};
+
 export const computeCustomerBalance = (c, { salesRecords = [], purchasesList = [], purchaseReceivesList = [], stockList = [], asOfDate = null, returnsList = [], index = null } = {}) => {
     if (!c) return 0;
     const targetCutoff = asOfDate ? getIsoDateString(asOfDate) : null;
@@ -286,7 +337,15 @@ export const computeCustomerBalance = (c, { salesRecords = [], purchasesList = [
                             for (let k = 0; k < si.brandEntries.length; k++) {
                                 const be = si.brandEntries[k];
                                 const beBrand = (be.brand || be.brandName || '').trim().toLowerCase();
-                                if (!bName || beBrand === bName) candidateEntries.push(be);
+                                if (!bName || beBrand === bName) {
+                                    candidateEntries.push({
+                                        ...be,
+                                        uom: be.uom || si.uom,
+                                        truck: be.truck ?? si.truck,
+                                        bag: be.bag ?? si.bag,
+                                        packet: be.packet ?? si.packet
+                                    });
+                                }
                             }
                         } else {
                             candidateEntries.push(si);
@@ -295,8 +354,9 @@ export const computeCustomerBalance = (c, { salesRecords = [], purchasesList = [
                 }
 
                 let matchedEntry = candidateEntries.find(entry => {
-                    const eQty = parseFloat(entry.quantity || entry.qty) || 0;
-                    return Math.abs(eQty - sQty) < 0.001;
+                    const eQty = parseFloat(entry.originalQuantity) || parseFloat(entry.quantity || entry.qty) || 0;
+                    const rawQty = parseFloat(entry.quantity || entry.qty) || 0;
+                    return Math.abs(eQty - sQty) < 0.001 || Math.abs(rawQty - sQty) < 0.001;
                 });
                 if (!matchedEntry) {
                     matchedEntry = candidateEntries.find(entry => {
@@ -314,12 +374,25 @@ export const computeCustomerBalance = (c, { salesRecords = [], purchasesList = [
                     if (r > 0) latestRate = r;
                 }
 
-                if (latestRate && Math.abs(finalRate - latestRate) > 0.001) {
-                    const qty = parseFloat(s.quantity || s.qty) || 0;
-                    const bag = parseFloat(s.bag || s.packet) || 0;
-                    const isBagUom = (s.uom || c?.uom || '').toLowerCase() === 'bag';
-                    const newAmt = isBagUom && bag > 0 ? (bag * latestRate) : (qty * latestRate);
-                    finalAmount = Number(newAmt.toFixed(2));
+                const borderSale = isSaleBorder(matchingSale, c);
+                if (matchedEntry && (borderSale || (latestRate && Math.abs(finalRate - latestRate) > 0.001))) {
+                    finalAmount = computeSaleEntryAmount(
+                        matchingSale,
+                        {
+                            ...matchedEntry,
+                            quantity: matchedEntry.quantity ?? s.quantity,
+                            qty: matchedEntry.qty ?? s.qty,
+                            bag: matchedEntry.bag ?? s.bag,
+                            packet: matchedEntry.packet ?? s.packet,
+                            truck: matchedEntry.truck ?? s.truck,
+                            uom: matchedEntry.uom || s.uom
+                        },
+                        c,
+                        latestRate || finalRate,
+                        finalAmount
+                    );
+                } else if (!matchedEntry && mItems.length === 0 && (borderSale || (matchingSale.unitPrice && Math.abs(finalRate - (parseFloat(matchingSale.unitPrice) || 0)) > 0.001))) {
+                    finalAmount = computeSaleEntryAmount(matchingSale, matchingSale, c, finalRate, finalAmount);
                 }
             }
         }
@@ -366,23 +439,46 @@ export const computeCustomerBalance = (c, { salesRecords = [], purchasesList = [
                     for (let eIdx = 0; eIdx < brandEntries.length; eIdx++) {
                         const entry = brandEntries[eIdx];
                         const isFirstEntry = pIdx === 0 && eIdx === 0;
-                        const qty = parseFloat(entry.quantity) || 0;
-                        const rate = parseFloat(entry.unitPrice !== undefined && entry.unitPrice !== null && entry.unitPrice !== '' ? entry.unitPrice : (entry.rate || 0)) || 0;
-                        const amt = parseFloat(entry.totalAmount || entry.amount) || (qty * rate);
+                        const amt = computeSaleEntryAmount(
+                            s,
+                            {
+                                ...entry,
+                                uom: entry.uom || product.uom || s.uom,
+                                truck: entry.truck ?? product.truck ?? s.truck,
+                                bag: entry.bag ?? product.bag ?? s.bag,
+                                packet: entry.packet ?? product.packet ?? s.packet
+                            },
+                            c
+                        );
                         const paid = isFirstEntry ? (parseFloat(s.paidAmount || s.paid) || 0) : 0;
                         const discount = isFirstEntry ? (parseFloat(s.discount) || 0) : 0;
                         salesBalance += (amt - paid - discount);
                     }
                 } else {
                     const isFirstEntry = pIdx === 0;
-                    const qty = parseFloat(product.quantity || s.quantity) || 0;
-                    const rate = parseFloat(product.unitPrice || product.rate || s.unitPrice || 0) || 0;
-                    const amt = parseFloat(product.totalAmount || product.amount) || (qty * rate);
+                    const amt = computeSaleEntryAmount(
+                        s,
+                        {
+                            ...product,
+                            uom: product.uom || s.uom,
+                            truck: product.truck ?? s.truck,
+                            bag: product.bag ?? s.bag,
+                            packet: product.packet ?? s.packet,
+                            quantity: product.quantity ?? s.quantity,
+                            unitPrice: product.unitPrice ?? product.rate ?? s.unitPrice
+                        },
+                        c
+                    );
                     const paid = isFirstEntry ? (parseFloat(s.paidAmount || s.paid) || 0) : 0;
                     const discount = isFirstEntry ? (parseFloat(s.discount) || 0) : 0;
                     salesBalance += (amt - paid - discount);
                 }
             }
+        } else {
+            const amt = computeSaleEntryAmount(s, s, c);
+            const paid = parseFloat(s.paidAmount || s.paid) || 0;
+            const discount = parseFloat(s.discount) || 0;
+            salesBalance += (amt - paid - discount);
         }
     }
 
