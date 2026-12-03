@@ -3134,18 +3134,18 @@ const PayToCustomer = ({
                                 </div>
                             )}
                         </div>
-                    </div>
 
-                    <PaginationBar
-                        currentPage={currentPage}
-                        pageSize={pageSize}
-                        totalItems={displayedGroups.length}
-                        totalUnfiltered={payments.length}
-                        onPageChange={setCurrentPage}
-                        onPageSizeChange={(newSize) => { setPageSize(newSize); setCurrentPage(1); }}
-                        pageSizeOptions={['all', 15, 30, 50, 100]}
-                        itemName="Payouts"
-                    />
+                        <PaginationBar
+                            currentPage={currentPage}
+                            pageSize={pageSize}
+                            totalItems={displayedGroups.length}
+                            totalUnfiltered={payments.length}
+                            onPageChange={setCurrentPage}
+                            onPageSizeChange={(newSize) => { setPageSize(newSize); setCurrentPage(1); }}
+                            pageSizeOptions={['all', 15, 30, 50, 100]}
+                            itemName="Payouts"
+                        />
+                    </div>
                 </div>
             )}
 

@@ -12844,9 +12844,9 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
             )}
 
             {!showForm && !showAmendmentForm && (
-                <>
+                <div className="bg-transparent md:bg-white/50 md:backdrop-blur-xl md:border md:border-white/40 md:rounded-2xl md:shadow-xl md:overflow-hidden">
                     {/* Desktop View */}
-                    <div className="hidden md:block bg-white/50 backdrop-blur-xl border border-white/40 rounded-2xl shadow-xl overflow-hidden">
+                    <div className="hidden md:block">
                         <div className="overflow-x-auto">
                             <table className="w-full text-left border-collapse">
                             <thead>
@@ -13663,7 +13663,7 @@ style={
                     </div>
 
                     {/* Mobile View */}
-                    <div className="md:hidden space-y-4">
+                    <div className="md:hidden space-y-4 mb-4">
                         {isLoading ? (
                             Array(3).fill(0).map((_, i) => (
                                 <div key={i} className="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm animate-pulse space-y-4">
@@ -14393,7 +14393,7 @@ style={
                         pageSizeOptions={['all', 15, 30, 50, 100]}
                         itemName="LCs"
                     />
-                </>
+                </div>
             )}
             {viewData && (
                 <ViewDetailsModal

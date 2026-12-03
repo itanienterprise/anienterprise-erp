@@ -9355,19 +9355,19 @@ const SaleManagement = ({
                         </div>
                     )}
                     </div>
-                </div>
 
-                <PaginationBar
-                    currentPage={currentPage}
-                    pageSize={pageSize}
-                    totalItems={sortedFilteredData.length}
-                    totalUnfiltered={displayedSales.length}
-                    onPageChange={setCurrentPage}
-                    onPageSizeChange={(newSize) => { setPageSize(newSize); setCurrentPage(1); }}
-                    pageSizeOptions={['all', 15, 30, 50, 100]}
-                    itemName={saleType === 'Border' ? 'Border Sales' : 'Sales'}
-                    tableContainerRef={tableContainerRef}
-                />
+                    <PaginationBar
+                        currentPage={currentPage}
+                        pageSize={pageSize}
+                        totalItems={sortedFilteredData.length}
+                        totalUnfiltered={displayedSales.length}
+                        onPageChange={setCurrentPage}
+                        onPageSizeChange={(newSize) => { setPageSize(newSize); setCurrentPage(1); }}
+                        pageSizeOptions={['all', 15, 30, 50, 100]}
+                        itemName={saleType === 'Border' ? 'Border Sales' : 'Sales'}
+                        tableContainerRef={tableContainerRef}
+                    />
+                </div>
                 </div>
             )}
             {viewData && renderViewModal()}

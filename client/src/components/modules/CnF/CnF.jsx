@@ -83,6 +83,7 @@ const CnF = ({
     const [historyRecords, setHistoryRecords] = useState([]);
     const [historyLoading, setHistoryLoading] = useState(false);
     const [expandedHistoryIdx, setExpandedHistoryIdx] = useState(null);
+    const [expandedBoeRows, setExpandedBoeRows] = useState({});
     const [expandedExpenseIdx, setExpandedExpenseIdx] = useState(null);
     const [expandedCnFId, setExpandedCnFId] = useState(null);
     const [editRecord, setEditRecord] = useState(null);
@@ -236,6 +237,7 @@ const CnF = ({
             setHistorySearchQuery('');
             setHistoryFilters({ startDate: '', endDate: '', lcNo: '', productName: '' });
             setExpandedHistoryIdx(null);
+            setExpandedBoeRows({});
             setIsHistorySelectionMode(false);
             setSelectedHistoryIds(new Set());
         } else {
@@ -296,6 +298,81 @@ const CnF = ({
     });
 
     const isBdCnf = viewData?.type === 'BD' || moduleType === 'BD';
+
+    const getBoeList = (rawBoe) => {
+        return Array.from(
+            new Set(
+                String(rawBoe || '')
+                    .split(',')
+                    .map(s => s.trim())
+                    .filter(s => s && s !== '-' && s !== '—')
+            )
+        );
+    };
+
+    const toggleBoeRow = (rowKey, e) => {
+        if (e) e.stopPropagation();
+        setExpandedBoeRows(prev => ({
+            ...prev,
+            [rowKey]: !prev[rowKey]
+        }));
+    };
+
+    const renderBoeCell = (row, idx, align = 'center') => {
+        if (!isBdCnf) {
+            return row.billOfEntry || (align === 'right' ? '—' : '-');
+        }
+        const boeList = getBoeList(row.billOfEntry);
+        if (boeList.length === 0) {
+            return align === 'right' ? '—' : '-';
+        }
+        if (boeList.length === 1) {
+            return <span className="whitespace-nowrap">{boeList[0]}</span>;
+        }
+        const rowKey = row._id || `boe-${idx}`;
+        const isBoeExpanded = !!expandedBoeRows[rowKey];
+        const alignItemsClass = align === 'right' ? 'items-end' : 'items-center';
+
+        return (
+            <div className={`inline-flex flex-col ${alignItemsClass} gap-1`}>
+                {isBoeExpanded ? (
+                    <>
+                        {boeList.map((boe, bIdx) => (
+                            <span key={bIdx} className="whitespace-nowrap leading-snug">
+                                {boe}
+                            </span>
+                        ))}
+                        <button
+                            type="button"
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onTouchStart={(e) => e.stopPropagation()}
+                            onClick={(e) => toggleBoeRow(rowKey, e)}
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-gray-100 hover:bg-gray-200 text-gray-600 text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap"
+                            title="Collapse BOE numbers"
+                        >
+                            <ChevronUpIcon className="w-3 h-3" />
+                            <span>Collapse</span>
+                        </button>
+                    </>
+                ) : (
+                    <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                        <span>{boeList[0]}</span>
+                        <button
+                            type="button"
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onTouchStart={(e) => e.stopPropagation()}
+                            onClick={(e) => toggleBoeRow(rowKey, e)}
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-600 border border-blue-200/70 text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap"
+                            title={`Show all ${boeList.length} BOE numbers`}
+                        >
+                            <span>+{boeList.length - 1}</span>
+                            <ChevronDownIcon className="w-3 h-3" />
+                        </button>
+                    </div>
+                )}
+            </div>
+        );
+    };
 
     const filteredExpenses = expenseRecordsWithStatus.filter(exp => {
         const q = historySearchQuery.toLowerCase();
@@ -2302,7 +2379,7 @@ const CnF = ({
                                                                 <td className="cnf-table-cell font-medium">{row.product || '-'}</td>
                                                                 <td className="cnf-table-cell">{row.port || '-'}</td>
                                                                 <td className="cnf-table-cell text-center uppercase">{row.truck || '-'}</td>
-                                                                <td className="cnf-table-cell text-center whitespace-nowrap font-medium">{row.billOfEntry || '-'}</td>
+                                                                <td className="cnf-table-cell text-center whitespace-nowrap font-medium">{renderBoeCell(row, idx, 'center')}</td>
                                                                 <td className="cnf-table-cell text-right font-bold">{(!isNaN(parseFloat(row.bag))) ? Math.round(row.bag).toLocaleString('en-US') : '-'}</td>
                                                                 <td className="cnf-table-cell text-right font-bold">{(!isNaN(parseFloat(row.qty))) ? Math.round(row.qty).toLocaleString('en-US') : '-'}</td>
                                                                 <td className="cnf-table-cell text-right">{row.displayCommission !== undefined ? row.displayCommission : (row.uom === 'BOE' ? '-' : row.commission)}</td>
@@ -2466,9 +2543,9 @@ const CnF = ({
                                                                                 <span className="text-gray-400 font-bold uppercase tracking-wider text-[11px] shrink-0">Truck No</span>
                                                                                 <span className="font-semibold text-gray-800">{row.truck || '—'}</span>
                                                                             </div>
-                                                                            <div className="flex items-center justify-between">
+                                                                            <div className="flex items-start justify-between gap-3">
                                                                                 <span className="text-gray-400 font-bold uppercase tracking-wider text-[11px] shrink-0">BOE No</span>
-                                                                                <span className="font-semibold text-gray-800">{row.billOfEntry || '—'}</span>
+                                                                                <div className="font-semibold text-gray-800 text-right">{renderBoeCell(row, idx, 'right')}</div>
                                                                             </div>
                                                                             <div className="flex items-center justify-between">
                                                                                 <span className="text-gray-400 font-bold uppercase tracking-wider text-[11px] shrink-0">Bag / Qty</span>

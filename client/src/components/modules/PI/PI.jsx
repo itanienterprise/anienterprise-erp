@@ -8864,9 +8864,9 @@ function PI({
             )}
 
             {!showForm && !showReviseForm && (
-                <div className="space-y-4">
+                <div className="bg-transparent md:bg-white md:rounded-2xl md:border md:border-gray-100 md:shadow-sm md:overflow-hidden">
                     {/* Desktop Table View */}
-                    <div className="hidden md:block bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
+                    <div className="hidden md:block">
                         <div className="overflow-x-auto">
                             <table className="w-full text-left border-collapse">
                                 <thead>
@@ -9196,7 +9196,7 @@ function PI({
                     </div>
 
                     {/* Mobile Card View */}
-                    <div className="block md:hidden space-y-4 px-2 pb-10">
+                    <div className="block md:hidden space-y-4 px-2 pb-4">
                         {isLoading ? (
                             Array(3).fill(0).map((_, i) => (
                                 <div key={i} className="bg-white p-6 rounded-2xl border border-gray-100 animate-pulse space-y-4">
