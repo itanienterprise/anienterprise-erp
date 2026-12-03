@@ -77,9 +77,16 @@ export const openPdfDocument = (doc, rawFileName = 'Document') => {
             });
             const pdfBase64 = await base64Promise;
 
+            const sessionToken = sessionStorage.getItem('erp_session_token') || localStorage.getItem('erp_session_token');
+            const sessionId = sessionStorage.getItem('erp_session_id') || localStorage.getItem('erp_session_id');
+            const headers = { 'Content-Type': 'application/json' };
+            if (sessionToken) headers['X-Session-Token'] = sessionToken;
+            if (sessionId) headers['X-Session-Id'] = sessionId;
+
             const regRes = await fetch('/api/pdf-preview/register', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                headers,
                 body: JSON.stringify({ fileName: pdfFileName, pdfBase64, token: randomToken })
             });
 

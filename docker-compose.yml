@@ -6,14 +6,16 @@ services:
     restart: unless-stopped
     command: sh -c "npm install && npm run dev"
     ports:
-      - "5000:5000"
+      - "${SERVER_BIND_IP:-0.0.0.0}:5000:5000"
     environment:
       - PORT=5000
       - NODE_ENV=production
       - TZ=Asia/Dhaka
       - MONGODB_URI=mongodb://mongo:27017/erp_db
-      - SECRET_KEY=ani1820
-      - SESSION_SECRET=ani_enterprise_erp_secret_key
+      - SECRET_KEY=${SECRET_KEY:-ani1820}
+      - SESSION_SECRET=${SESSION_SECRET:-ani_enterprise_erp_secret_key}
+      - COOKIE_SECURE=${COOKIE_SECURE:-false}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-}
     depends_on:
       - mongo
     volumes:
@@ -27,7 +29,7 @@ services:
     environment:
       - TZ=Asia/Dhaka
     ports:
-      - "3000:80"
+      - "${CLIENT_BIND_IP:-0.0.0.0}:3000:80"
     depends_on:
       - server
 

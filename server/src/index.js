@@ -92,19 +92,42 @@ const http = require('http');
 const { Server } = require('socket.io');
 
 const app = express();
+app.disable('x-powered-by');
 app.set('trust proxy', 1);
 
-// Restricted CORS Whitelisting (allows all origins for cloud VPS, domains, local LAN, and mobile app)
+// Restricted CORS Whitelisting (configurable via ALLOWED_ORIGINS; always allows Capacitor/APK & LAN)
+const configuredOrigins = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
 const isAllowedOrigin = (origin) => {
-  return true;
+  if (!origin) return true;
+  if (configuredOrigins.length === 0) return true;
+
+  const normalized = origin.trim().replace(/\/+$/, '');
+  if (configuredOrigins.includes(normalized)) return true;
+
+  // Allow Capacitor / Cordova / Android WebView & local LAN origins for ERP mobile apps
+  if (
+    /^(capacitor|ionic):\/\/localhost$/i.test(normalized) ||
+    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalized) ||
+    /^https?:\/\/(192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?$/i.test(normalized)
+  ) {
+    return true;
+  }
+  return false;
 };
 
 const httpServer = http.createServer(app);
 const io = new Server(httpServer, {
   cors: {
     origin: (origin, callback) => {
-      // In internal ERP, allow all origins so LAN devices, hostnames, and reverse proxies connect without CORS rejection
-      callback(null, true);
+      if (isAllowedOrigin(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error('Socket CORS blocked: Unauthorized origin'));
+      }
     },
     credentials: true,
     methods: ['GET', 'POST']
@@ -390,7 +413,7 @@ const cookieSignature = require('cookie-signature');
 const tokenToSessionIdCache = new Map();
 
 const resolveSessionIdFromToken = async (token) => {
-  if (!token) return null;
+  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/i.test(token)) return null;
   if (tokenToSessionIdCache.has(token)) {
     return tokenToSessionIdCache.get(token);
   }
@@ -400,6 +423,10 @@ const resolveSessionIdFromToken = async (token) => {
       session: { $regex: token }
     });
     if (doc && doc._id) {
+      if (tokenToSessionIdCache.size >= 1000) {
+        const oldestKey = tokenToSessionIdCache.keys().next().value;
+        if (oldestKey !== undefined) tokenToSessionIdCache.delete(oldestKey);
+      }
       tokenToSessionIdCache.set(token, doc._id);
       return doc._id;
     }
@@ -1129,7 +1156,6 @@ const requireAuth = (req, res, next) => {
     '/api/auth/check',
     '/api/auth/logout',
     '/api/health',
-    '/api/system/run-migrations',
     '/api/logs/client-action',
     '/api/logs/heartbeat',
     '/api/mdm/ping',
@@ -1140,7 +1166,7 @@ const requireAuth = (req, res, next) => {
 
   if (
     publicPaths.includes(rawPath) ||
-    rawPath.startsWith('/api/pdf-preview') ||
+    (req.method === 'GET' && rawPath.startsWith('/api/pdf-preview/')) ||
     rawPath.startsWith('/api/attendance/device/push') ||
     rawPath.startsWith('/iclock') ||
     rawPath.startsWith('/cdata')
@@ -1210,20 +1236,34 @@ setInterval(() => {
   }
 }, 60 * 1000);
 
+const sanitizePdfFilename = (name) => {
+  const base = path.basename(String(name || 'Document.pdf')).replace(/["\r\n\\/;]/g, '_').trim();
+  return base || 'Document.pdf';
+};
+
 apiRouter.post('/api/pdf-preview/register', (req, res) => {
   try {
     const { fileName, pdfBase64, token: clientToken } = req.body;
-    if (!pdfBase64) {
+    if (!pdfBase64 || typeof pdfBase64 !== 'string') {
       return res.status(400).json({ error: 'Missing PDF data' });
     }
-    const token = clientToken || crypto.randomBytes(12).toString('hex');
+    const safeToken = (typeof clientToken === 'string' && /^[a-zA-Z0-9_-]{6,64}$/.test(clientToken))
+      ? clientToken
+      : crypto.randomBytes(16).toString('hex');
+    const safeName = sanitizePdfFilename(fileName);
     const buffer = Buffer.from(pdfBase64, 'base64');
-    pdfPreviewStore.set(token, {
-      fileName: fileName || 'Document.pdf',
+
+    if (pdfPreviewStore.size >= 50) {
+      const oldestKey = pdfPreviewStore.keys().next().value;
+      if (oldestKey !== undefined) pdfPreviewStore.delete(oldestKey);
+    }
+
+    pdfPreviewStore.set(safeToken, {
+      fileName: safeName,
       buffer,
       createdAt: Date.now()
     });
-    res.json({ token });
+    res.json({ token: safeToken });
   } catch (err) {
     res.status(500).json({ error: 'Failed to register PDF preview' });
   }
@@ -1234,8 +1274,9 @@ apiRouter.get('/api/pdf-preview/:token/:filename', (req, res) => {
   if (!item) {
     return res.status(404).send('PDF preview expired or not found. Please re-generate from the ERP.');
   }
-  const fileName = req.params.filename || item.fileName || 'Document.pdf';
+  const fileName = sanitizePdfFilename(req.params.filename || item.fileName);
   res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Disposition', `inline; filename="${fileName}"`);
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
   res.send(item.buffer);
@@ -4269,7 +4310,7 @@ apiRouter.post('/api/customers/repair-sales-history', async (req, res) => {
   }
 });
 
-apiRouter.all('/api/system/run-migrations', async (req, res) => {
+apiRouter.all('/api/system/run-migrations', adminOnly, async (req, res) => {
   try {
     const result = await runSystemSelfHealingMigrations();
     res.json(result || {
