@@ -6118,6 +6118,7 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
     const isDataEntry = (currentUser?.role || '').toLowerCase() === 'data entry';
 
     const piRef = useRef(null);
+    const lcNoRef = useRef(null);
     const bankRef = useRef(null);
     const branchRef = useRef(null);
     const importerRef = useRef(null);
@@ -6384,6 +6385,76 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
         });
     }, [formData.marineCoverNote, lcRecords, editingId, editingRecord, formData.lcNo]);
 
+    const selectedBankNameNormalized = (
+        typeof formData.bankName === 'string'
+            ? formData.bankName
+            : (formData.bankName?.bankName || '')
+    ).trim().toLowerCase();
+
+    const existingBankLcSuggestions = useMemo(() => {
+        if (!selectedBankNameNormalized) return [];
+
+        const sortedLcs = [...(lcRecords || [])].sort((a, b) => {
+            const dateA = new Date(a.openingDate || a.createdAt || 0).getTime();
+            const dateB = new Date(b.openingDate || b.createdAt || 0).getTime();
+            if (dateB !== dateA) return dateB - dateA;
+            return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+        });
+
+        const seen = new Set();
+        const results = [];
+        for (const r of sortedLcs) {
+            const rBank = (r.bankName || '').trim().toLowerCase();
+            if (rBank !== selectedBankNameNormalized) continue;
+            const lcNoStr = String(r.lcNo || '').trim();
+            if (!lcNoStr) continue;
+            const key = lcNoStr.replace(/\s+/g, '').toLowerCase();
+            if (seen.has(key)) continue;
+            seen.add(key);
+            results.push({
+                lcNo: lcNoStr,
+                openingDate: r.openingDate || '',
+                importerName: r.importerName || '',
+                bankName: r.bankName || ''
+            });
+        }
+        return results;
+    }, [lcRecords, selectedBankNameNormalized]);
+
+    const lastUsedLcNoForBank = useMemo(() => {
+        return existingBankLcSuggestions[0]?.lcNo || '';
+    }, [existingBankLcSuggestions]);
+
+    const filteredBankLcSuggestions = useMemo(() => {
+        const q = (formData.lcNo || '').trim().toLowerCase();
+        if (!q) return existingBankLcSuggestions;
+        return existingBankLcSuggestions.filter(item =>
+            item.lcNo.toLowerCase().includes(q)
+        );
+    }, [formData.lcNo, existingBankLcSuggestions]);
+
+    const duplicateLcMatch = useMemo(() => {
+        const rawInput = String(formData.lcNo || '').trim();
+        if (!rawInput) return null;
+        const cleanInput = rawInput.replace(/\s+/g, '').toLowerCase();
+        if (!cleanInput) return null;
+
+        const currentEditId = String(editingId || editingRecord?._id || editingRecord?.id || '');
+
+        for (const r of (lcRecords || [])) {
+            const rId = String(r._id || r.id || '');
+            if (currentEditId && rId && currentEditId === rId) continue;
+
+            const rLcClean = String(r.lcNo || '').trim().replace(/\s+/g, '').toLowerCase();
+            if (rLcClean && rLcClean === cleanInput) {
+                return r;
+            }
+        }
+        return null;
+    }, [formData.lcNo, lcRecords, editingId, editingRecord]);
+
+    const isDuplicateLcNo = !!duplicateLcMatch;
+
     const informativeQuantities = useMemo(() => {
         const selectedPi = piRecordsRaw.find(pi => pi.piNumber === formData.piNo);
         const piQtyTon = selectedPi ? (parseFloat(selectedPi.quantity || 0) / 1000) : 0;
@@ -6482,7 +6553,7 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
 
     useEffect(() => {
         const handleClickOutside = (e) => {
-            const refs = [piRef, bankRef, branchRef, importerRef, exporterRef, productRef, insuranceRef, statusRef, amendmentLcRef, amendmentPiRef, portRef, amendmentPortRef, amendmentAddnRef, marineCoverNoteRef, ipContainerRef];
+            const refs = [piRef, lcNoRef, bankRef, branchRef, importerRef, exporterRef, productRef, insuranceRef, statusRef, amendmentLcRef, amendmentPiRef, portRef, amendmentPortRef, amendmentAddnRef, marineCoverNoteRef, ipContainerRef];
             const isClickInside = refs.some(ref => ref.current && ref.current.contains(e.target));
             if (!isClickInside) {
                 setActiveDropdown(null);
@@ -7742,6 +7813,11 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
 
     const handleSubmit = async (e) => {
         if (e && e.preventDefault) e.preventDefault();
+
+        if (isDuplicateLcNo) {
+            addNotification?.('Duplicate LC Number detected! Each LC must have a unique LC Number.', 'error');
+            return;
+        }
 
         if (isDuplicateCoverNote) {
             addNotification?.('Duplicate Marine Cover Note detected! Each LC must have a unique Cover Note No.', 'error');
@@ -10431,60 +10507,6 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
                             </div>
                         </div>
 
-                        <div className="space-y-1.5 text-left">
-                            <label className="text-sm font-semibold text-gray-600 ml-1">LC Number</label>
-                            <input
-                                type="text"
-                                name="lcNo"
-                                value={formData.lcNo}
-                                onChange={handleInputChange}
-                                required
-                                autoComplete="off"
-                                placeholder="Enter LC Number"
-                                className="w-full px-4 py-2.5 bg-white/50 border border-gray-200/60 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition-all font-medium"
-                            />
-                        </div>
-
-                        <div className="space-y-1.5">
-                            <CustomDatePicker
-                                label="Opening Date"
-                                value={formData.openingDate}
-                                onChange={(e) => {
-                                    const opening = e.target.value;
-                                    setFormData(prev => {
-                                        const newState = { ...prev, openingDate: opening };
-                                        if (opening) {
-                                            const date = new Date(opening);
-                                            date.setDate(date.getDate() + 90);
-                                            newState.expiryDate = date.toISOString().split('T')[0];
-                                        }
-                                        return newState;
-                                    });
-                                }}
-                                required
-                                compact={true}
-                            />
-                        </div>
-
-                        <div className="space-y-1.5">
-                            <CustomDatePicker
-                                label="Expiry Date"
-                                value={formData.expiryDate}
-                                onChange={(e) => setFormData(prev => ({ ...prev, expiryDate: e.target.value }))}
-                                required
-                                compact={true}
-                            />
-                        </div>
-
-                        <div className="space-y-1.5">
-                            <CustomDatePicker
-                                label="Latest Shipment Date"
-                                value={formData.latestShipmentDate}
-                                onChange={(e) => setFormData(prev => ({ ...prev, latestShipmentDate: e.target.value }))}
-                                compact={true}
-                            />
-                        </div>
-
                         <div className="space-y-1.5 text-left relative" ref={piRef}>
                             <label className="text-sm font-semibold text-gray-600 ml-1">PI Number</label>
                             <div className="relative">
@@ -10594,6 +10616,170 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
                                         ))}
                                 </div>
                             )}
+                        </div>
+
+                        <div className="space-y-1.5 text-left relative dropdown-container" ref={lcNoRef}>
+                            <div className="flex items-center justify-between gap-2">
+                                <label className="text-sm font-semibold text-gray-600 ml-1 whitespace-nowrap">LC Number</label>
+                                {isDuplicateLcNo ? (
+                                    <span className="text-[11px] font-bold text-red-600 bg-red-50 border border-red-200 px-2 py-0.5 rounded-full flex items-center gap-1 animate-pulse whitespace-nowrap">
+                                        ⚠️ Duplicate LC No
+                                    </span>
+                                ) : lastUsedLcNoForBank ? (
+                                    <span className="text-[11px] text-gray-400 font-medium truncate">
+                                        Last:{' '}
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setFormData(prev => ({ ...prev, lcNo: lastUsedLcNoForBank }));
+                                                setActiveDropdown(null);
+                                            }}
+                                            className="text-blue-600 hover:text-blue-800 hover:underline font-mono font-bold transition-colors"
+                                            title={`Last used LC No for ${formData.bankName || 'selected bank'} (click to fill)`}
+                                        >
+                                            {lastUsedLcNoForBank}
+                                        </button>
+                                    </span>
+                                ) : null}
+                            </div>
+                            <div className="relative">
+                                <input
+                                    type="text"
+                                    name="lcNo"
+                                    value={formData.lcNo}
+                                    onChange={(e) => {
+                                        handleInputChange(e);
+                                        setActiveDropdown('lcNo');
+                                        setHighlightedIndex(-1);
+                                    }}
+                                    onFocus={() => {
+                                        setActiveDropdown('lcNo');
+                                        setHighlightedIndex(-1);
+                                    }}
+                                    onKeyDown={(e) => handleDropdownKeyDown(e, 'lcNo', 'lcNo', filteredBankLcSuggestions.map(item => item.lcNo))}
+                                    required
+                                    autoComplete="off"
+                                    placeholder="Enter LC Number"
+                                    className={`w-full px-4 py-2.5 bg-white/50 border rounded-xl focus:ring-2 focus:border-transparent outline-none transition-all font-medium pr-14 ${isDuplicateLcNo ? 'border-red-500 bg-red-50/30 text-red-900 focus:ring-red-500' : 'border-gray-200/60 focus:ring-blue-500'}`}
+                                />
+                                <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                                    {formData.lcNo && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setFormData(prev => ({ ...prev, lcNo: '' }))}
+                                            className="p-1 text-gray-400 hover:text-gray-600 transition-colors"
+                                            title="Clear LC Number"
+                                        >
+                                            <XIcon className="w-3.5 h-3.5" />
+                                        </button>
+                                    )}
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setActiveDropdown(activeDropdown === 'lcNo' ? null : 'lcNo');
+                                            setHighlightedIndex(-1);
+                                        }}
+                                        className="p-1 text-gray-400 hover:text-blue-600 transition-colors"
+                                        title="Show bank LC history"
+                                    >
+                                        <ChevronDownIcon className={`w-4 h-4 transition-transform duration-200 ${activeDropdown === 'lcNo' ? 'rotate-180 text-blue-600' : ''}`} />
+                                    </button>
+                                </div>
+                                {activeDropdown === 'lcNo' && (selectedBankNameNormalized ? filteredBankLcSuggestions.length > 0 || existingBankLcSuggestions.length === 0 : true) && (
+                                    <div className="absolute z-[60] w-full mt-1 bg-white border border-gray-100 rounded-xl shadow-xl max-h-52 overflow-y-auto custom-scrollbar p-1">
+                                        {!selectedBankNameNormalized ? (
+                                            <div className="px-3.5 py-2.5 text-xs text-gray-400 font-medium text-center">
+                                                Select a PI or Issuing Bank to view last used LC numbers
+                                            </div>
+                                        ) : filteredBankLcSuggestions.length === 0 ? (
+                                            <div className="px-3.5 py-2.5 text-xs text-gray-400 font-medium text-center">
+                                                No previous LC numbers found for {formData.bankName}
+                                            </div>
+                                        ) : (
+                                            filteredBankLcSuggestions.map((item, idx) => {
+                                                const isLastUsed = item.lcNo === lastUsedLcNoForBank;
+                                                const isSelected = formData.lcNo === item.lcNo;
+                                                return (
+                                                    <button
+                                                        key={item.lcNo || idx}
+                                                        type="button"
+                                                        onMouseDown={(e) => {
+                                                            e.preventDefault();
+                                                            handleDropdownSelect('lcNo', item.lcNo);
+                                                        }}
+                                                        onMouseEnter={() => setHighlightedIndex(idx)}
+                                                        className={`w-full px-3.5 py-2 rounded-lg text-left text-sm flex items-center justify-between transition-colors ${highlightedIndex === idx || isSelected ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-gray-700 hover:bg-gray-50'}`}
+                                                    >
+                                                        <div className="flex flex-col min-w-0">
+                                                            <span className="font-mono text-sm font-bold truncate">{item.lcNo}</span>
+                                                            {(item.openingDate || item.importerName) && (
+                                                                <span className="text-[10px] text-gray-400 truncate">
+                                                                    {item.openingDate ? String(item.openingDate).split('T')[0] : ''}{item.openingDate && item.importerName ? ' • ' : ''}{item.importerName || ''}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        {isLastUsed && (
+                                                            <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 border border-blue-200 shrink-0 ml-2">
+                                                                Last Used
+                                                            </span>
+                                                        )}
+                                                    </button>
+                                                );
+                                            })
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                            {isDuplicateLcNo && (
+                                <p className="text-xs text-red-600 font-semibold flex items-center gap-1 mt-1 animate-in fade-in duration-200">
+                                    <svg className="w-3.5 h-3.5 shrink-0 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                                    </svg>
+                                    <span>
+                                        Duplicate LC Number detected! Already exists{duplicateLcMatch?.bankName ? ` (${duplicateLcMatch.bankName})` : ''} and cannot be saved.
+                                    </span>
+                                </p>
+                            )}
+                        </div>
+
+                        <div className="space-y-1.5">
+                            <CustomDatePicker
+                                label="Opening Date"
+                                value={formData.openingDate}
+                                onChange={(e) => {
+                                    const opening = e.target.value;
+                                    setFormData(prev => {
+                                        const newState = { ...prev, openingDate: opening };
+                                        if (opening) {
+                                            const date = new Date(opening);
+                                            date.setDate(date.getDate() + 90);
+                                            newState.expiryDate = date.toISOString().split('T')[0];
+                                        }
+                                        return newState;
+                                    });
+                                }}
+                                required
+                                compact={true}
+                            />
+                        </div>
+
+                        <div className="space-y-1.5">
+                            <CustomDatePicker
+                                label="Expiry Date"
+                                value={formData.expiryDate}
+                                onChange={(e) => setFormData(prev => ({ ...prev, expiryDate: e.target.value }))}
+                                required
+                                compact={true}
+                            />
+                        </div>
+
+                        <div className="space-y-1.5">
+                            <CustomDatePicker
+                                label="Latest Shipment Date"
+                                value={formData.latestShipmentDate}
+                                onChange={(e) => setFormData(prev => ({ ...prev, latestShipmentDate: e.target.value }))}
+                                compact={true}
+                            />
                         </div>
 
                         <div className="col-span-full border-t border-b border-gray-100/80 py-4 my-1 relative" ref={ipContainerRef}>
@@ -11673,8 +11859,8 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
                             <div className="lg:col-span-2 flex justify-end">
                                 <button
                                     type="submit"
-                                    disabled={isSaving || isDuplicateCoverNote}
-                                    className={`w-full md:w-auto px-10 py-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold rounded-xl shadow-lg shadow-blue-500/30 transition-all transform hover:scale-105 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed text-sm uppercase tracking-wider ${(isSaving || isDuplicateCoverNote) ? 'grayscale opacity-50 cursor-not-allowed' : ''}`}
+                                    disabled={isSaving || isDuplicateCoverNote || isDuplicateLcNo}
+                                    className={`w-full md:w-auto px-10 py-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold rounded-xl shadow-lg shadow-blue-500/30 transition-all transform hover:scale-105 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed text-sm uppercase tracking-wider ${(isSaving || isDuplicateCoverNote || isDuplicateLcNo) ? 'grayscale opacity-50 cursor-not-allowed' : ''}`}
                                 >
                                     {isSaving ? 'Saving...' : editingId ? 'Update LC Record' : 'Save'}
                                 </button>
