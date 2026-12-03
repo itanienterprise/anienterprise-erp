@@ -3132,7 +3132,7 @@ const CnF = ({
                 subtitle="Select your preferred format to export or preview history records"
                 onExportPdf={() => {
                     if (!viewData) return;
-                    const agentInfo = { name: viewData.name, cnfId: viewData.cnfId, phone: viewData.phone };
+                    const agentInfo = { name: viewData.name, cnfId: viewData.cnfId, phone: viewData.phone, type: viewData.type || moduleType, isBdCnf };
                     if (historyViewMode === 'earnings') {
                         generateCnFHistoryReportPDF(displayedHistory, agentInfo, historyFilters);
                     } else if (historyViewMode === 'expense') {

@@ -7932,35 +7932,8 @@ export const generateCnFAllReportPDF = (reportData, agentInfo, filters) => {
             doc.text(`${formatDate(filters.startDate) === '-' ? 'Start' : formatDate(filters.startDate)} to ${formatDate(filters.endDate) === '-' ? 'Present' : formatDate(filters.endDate)}`, rightColX + 23, yPos + 6);
         }
 
-        const tableRows = reportData.map((row) => {
-            const rawTruck = (row.truckCount !== undefined && row.truckCount !== null && row.truckCount !== '' && row.truckCount !== '-' && row.truckCount !== 0 && row.truckCount !== '0')
-                ? row.truckCount
-                : (row.truck && row.truck !== '-' ? row.truck : '-');
-            const qtyNum = parseFloat(row.qty) || 0;
-            const truckDisplay = rawTruck !== '-' ? String(rawTruck) : '-';
-
-            return [
-                formatDate(row.date),
-                row.lcNo ? (row.lcNo.toString().length > 5 ? row.lcNo.toString().slice(-5) : row.lcNo.toString()) : '-',
-                row.importer || '-',
-                row.product || '-',
-                row.port || '-',
-                qtyNum > 0 ? `${qtyNum.toLocaleString('en-US')} kg` : (row.qty && row.qty !== '-' ? `${row.qty}` : '-'),
-                truckDisplay,
-                row.billingAmount > 0 ? row.billingAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '-',
-                (() => {
-                    let bDetail = row.bankName || '';
-                    if (bDetail) {
-                        if (row.branch) bDetail += ` (${row.branch})`;
-                        if (row.accountNo) bDetail += ` [A/C: ${row.accountNo}]`;
-                    }
-                    return bDetail ? (row.reference ? `${row.reference} / ${bDetail}` : bDetail) : (row.reference || '-');
-                })(),
-                row.amount > 0 ? row.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '-',
-                row.discount > 0 ? row.discount.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '-',
-                row.runningBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })
-            ];
-        });
+        const isBdCnf = Boolean(agentInfo?.isBdCnf || agentInfo?.type === 'BD' || String(agentInfo?.cnfId || '').toUpperCase().startsWith('BD'));
+        const fmtAmt = (val) => (parseFloat(val) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
         const totalBilling = reportData.reduce((sum, row) => sum + (parseFloat(row.billingAmount) || 0), 0);
         const totalAmount = reportData.reduce((sum, row) => sum + (parseFloat(row.amount) || 0), 0);
@@ -7973,67 +7946,194 @@ export const generateCnFAllReportPDF = (reportData, agentInfo, filters) => {
             const val = parseFloat(raw);
             return sum + (!isNaN(val) ? val : 0);
         }, 0);
-
-        const totalTableWidth = 18 + 24 + 25 + 20 + 20 + 20 + 12 + 20 + 18 + 44 + 20 + 20 + 20; // 281mm (fits landscape A4 page width of 297mm)
-        const tableMargin = Math.max(5, (pageWidth - totalTableWidth) / 2);
         const lastBalance = reportData.length > 0 ? reportData[reportData.length - 1].runningBalance : 0;
 
-        autoTable(doc, {
-            startY: yPos + yOffset + 9,
-            head: [['Date', 'LC No', 'Importer', 'Product', 'Port', 'QTY', 'Truck', 'Billing Amt', 'Method', 'Reference / Bank', 'Amount', 'Discount', 'Balance']],
-            body: tableRows,
-            foot: [[
-                { content: 'GRAND TOTAL', colSpan: 5, styles: { halign: 'right', fontStyle: 'bold' } },
-                { content: totalQty > 0 ? `${totalQty.toLocaleString('en-US')} kg` : '-', styles: { halign: 'right', fontStyle: 'bold' } },
-                { content: totalTrucks > 0 ? totalTrucks.toString() : '-', styles: { halign: 'center', fontStyle: 'bold' } },
-                { content: totalBilling.toLocaleString('en-IN', { minimumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold' } },
-                '',
-                '',
-                { content: totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold' } },
-                { content: totalDiscount.toLocaleString('en-IN', { minimumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold' } },
-                { content: lastBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold' } }
-            ]],
-            theme: 'plain',
-            showFoot: 'lastPage',
-            styles: {
-                fontSize: 9,
-                cellPadding: 1.5,
-                lineColor: [0, 0, 0],
-                lineWidth: 0.1,
-                textColor: [0, 0, 0],
-                valign: 'middle'
-            },
-            headStyles: {
-                fillColor: [240, 240, 240],
-                textColor: [0, 0, 0],
-                fontStyle: 'bold',
-                halign: 'center',
-                valign: 'middle',
-                lineWidth: 0.1
-            },
-            footStyles: {
-                fillColor: [240, 240, 240],
-                textColor: [0, 0, 0],
-                fontStyle: 'bold',
-                lineWidth: 0.1
-            },
-            margin: { left: tableMargin, right: tableMargin },
-            columnStyles: {
-                0: { cellWidth: 20, halign: 'center' }, // Date
-                1: { cellWidth: 15, halign: 'center' }, // LC No
-                2: { cellWidth: 25, halign: 'left', overflow: 'hidden' }, // Importer (Hide overlap)
-                3: { cellWidth: 26, halign: 'left' }, // Product
-                4: { cellWidth: 20, halign: 'center' }, // Port
-                5: { cellWidth: 20, halign: 'right' }, // QTY
-                6: { cellWidth: 12, halign: 'center' }, // Truck
-                7: { cellWidth: 20, halign: 'right' }, // Billing Amt
-                8: { cellWidth: 18, halign: 'center' }, // Method
-                9: { cellWidth: 50, halign: 'left' }, // Reference / Bank
-                10: { cellWidth: 20, halign: 'right' }, // Amount
-                11: { cellWidth: 20, halign: 'right' }, // Discount
-                12: { cellWidth: 20, halign: 'right', fontStyle: 'bold' } // Balance
-            }
-        });
+        if (isBdCnf) {
+            const bdRows = reportData.map((row) => {
+                const isPayment = row.type === 'payment';
+                const rawTruck = (row.truckCount !== undefined && row.truckCount !== null && row.truckCount !== '' && row.truckCount !== '-' && row.truckCount !== 0 && row.truckCount !== '0')
+                    ? row.truckCount
+                    : (row.truck && row.truck !== '-' ? row.truck : '-');
+                const truckDisplay = rawTruck !== '-' ? String(rawTruck) : '-';
+                const qtyNum = parseFloat(row.qty) || 0;
+
+                const refOrLc = isPayment
+                    ? ((row.reference && row.reference !== '-') ? String(row.reference) : '-')
+                    : (row.lcNo ? String(row.lcNo) : '-');
+
+                let particulars = '-';
+                if (isPayment) {
+                    const paymentTitle = row.bankName
+                        ? `${row.method || 'Payment'} (${row.bankName}${row.branch ? ` - ${row.branch}` : ''})`
+                        : `${row.method || 'Cash'} Payment`;
+                    const subLine = [row.accountNo ? `A/C: ${row.accountNo}` : null, row.remarks].filter(Boolean).join(' • ');
+                    particulars = `[Payment] ${paymentTitle}${subLine ? `\n${subLine}` : ''}`;
+                } else {
+                    const sourceTag = row.source || (row.type === 'expense' ? 'LC Bill' : 'LC');
+                    const statusPart = row.paymentStatus ? ` (${row.paymentStatus})` : '';
+                    const impLine = (row.importer && row.importer !== '-') ? `\n${row.importer}` : '';
+                    particulars = `[${sourceTag}] ${row.product || '-'}${statusPart}${impLine}`;
+                }
+
+                return [
+                    formatDate(row.date),
+                    refOrLc,
+                    particulars,
+                    !isPayment ? (row.port || '-') : '-',
+                    !isPayment ? truckDisplay : '-',
+                    !isPayment ? (qtyNum > 0 ? `${qtyNum.toLocaleString('en-US')} kg` : (row.qty && row.qty !== '-' ? `${row.qty}` : '-')) : '-',
+                    (parseFloat(row.billingAmount) || 0) > 0 ? fmtAmt(row.billingAmount) : '-',
+                    (parseFloat(row.amount) || 0) > 0 ? fmtAmt(row.amount) : '-',
+                    (parseFloat(row.discount) || 0) > 0 ? fmtAmt(row.discount) : '-',
+                    fmtAmt(row.runningBalance)
+                ];
+            });
+
+            const bdTableWidth = 20 + 28 + 73 + 18 + 14 + 26 + 26 + 26 + 22 + 28; // 281mm
+            const bdMargin = Math.max(5, (pageWidth - bdTableWidth) / 2);
+
+            autoTable(doc, {
+                startY: yPos + yOffset + 9,
+                head: [['Date', 'Ref / LC No', 'Particulars', 'Port', 'Truck', 'Qty', 'Bill / Credit (+)', 'Paid / Debit (-)', 'Discount', 'Balance']],
+                body: bdRows,
+                foot: [[
+                    { content: 'GRAND TOTAL', colSpan: 4, styles: { halign: 'right', fontStyle: 'bold' } },
+                    { content: totalTrucks > 0 ? totalTrucks.toLocaleString('en-US') : '-', styles: { halign: 'center', fontStyle: 'bold' } },
+                    { content: totalQty > 0 ? `${totalQty.toLocaleString('en-US')} kg` : '-', styles: { halign: 'right', fontStyle: 'bold' } },
+                    { content: fmtAmt(totalBilling), styles: { halign: 'right', fontStyle: 'bold' } },
+                    { content: fmtAmt(totalAmount), styles: { halign: 'right', fontStyle: 'bold' } },
+                    { content: fmtAmt(totalDiscount), styles: { halign: 'right', fontStyle: 'bold' } },
+                    { content: fmtAmt(lastBalance), styles: { halign: 'right', fontStyle: 'bold' } }
+                ]],
+                theme: 'plain',
+                showFoot: 'lastPage',
+                styles: {
+                    fontSize: 8.5,
+                    cellPadding: 1.5,
+                    lineColor: [0, 0, 0],
+                    lineWidth: 0.1,
+                    textColor: [0, 0, 0],
+                    valign: 'middle'
+                },
+                headStyles: {
+                    fillColor: [240, 240, 240],
+                    textColor: [0, 0, 0],
+                    fontStyle: 'bold',
+                    halign: 'center',
+                    valign: 'middle',
+                    lineWidth: 0.1
+                },
+                footStyles: {
+                    fillColor: [240, 240, 240],
+                    textColor: [0, 0, 0],
+                    fontStyle: 'bold',
+                    lineWidth: 0.1
+                },
+                margin: { left: bdMargin, right: bdMargin },
+                columnStyles: {
+                    0: { cellWidth: 20, halign: 'center' },
+                    1: { cellWidth: 28, halign: 'center' },
+                    2: { cellWidth: 73, halign: 'left' },
+                    3: { cellWidth: 18, halign: 'center' },
+                    4: { cellWidth: 14, halign: 'center' },
+                    5: { cellWidth: 26, halign: 'right' },
+                    6: { cellWidth: 26, halign: 'right' },
+                    7: { cellWidth: 26, halign: 'right' },
+                    8: { cellWidth: 22, halign: 'right' },
+                    9: { cellWidth: 28, halign: 'right', fontStyle: 'bold' }
+                }
+            });
+        } else {
+            const tableRows = reportData.map((row) => {
+                const rawTruck = (row.truckCount !== undefined && row.truckCount !== null && row.truckCount !== '' && row.truckCount !== '-' && row.truckCount !== 0 && row.truckCount !== '0')
+                    ? row.truckCount
+                    : (row.truck && row.truck !== '-' ? row.truck : '-');
+                const qtyNum = parseFloat(row.qty) || 0;
+                const truckDisplay = rawTruck !== '-' ? String(rawTruck) : '-';
+
+                return [
+                    formatDate(row.date),
+                    row.lcNo ? (row.lcNo.toString().length > 5 ? row.lcNo.toString().slice(-5) : row.lcNo.toString()) : '-',
+                    row.importer || '-',
+                    row.product || '-',
+                    row.port || '-',
+                    qtyNum > 0 ? `${qtyNum.toLocaleString('en-US')} kg` : (row.qty && row.qty !== '-' ? `${row.qty}` : '-'),
+                    truckDisplay,
+                    row.billingAmount > 0 ? row.billingAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '-',
+                    (() => {
+                        let bDetail = row.bankName || '';
+                        if (bDetail) {
+                            if (row.branch) bDetail += ` (${row.branch})`;
+                            if (row.accountNo) bDetail += ` [A/C: ${row.accountNo}]`;
+                        }
+                        return bDetail ? (row.reference ? `${row.reference} / ${bDetail}` : bDetail) : (row.reference || '-');
+                    })(),
+                    row.amount > 0 ? row.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '-',
+                    row.discount > 0 ? row.discount.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : '-',
+                    row.runningBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })
+                ];
+            });
+
+            const totalTableWidth = 18 + 24 + 25 + 20 + 20 + 20 + 12 + 20 + 18 + 44 + 20 + 20 + 20; // 281mm (fits landscape A4 page width of 297mm)
+            const tableMargin = Math.max(5, (pageWidth - totalTableWidth) / 2);
+
+            autoTable(doc, {
+                startY: yPos + yOffset + 9,
+                head: [['Date', 'LC No', 'Importer', 'Product', 'Port', 'QTY', 'Truck', 'Billing Amt', 'Method', 'Reference / Bank', 'Amount', 'Discount', 'Balance']],
+                body: tableRows,
+                foot: [[
+                    { content: 'GRAND TOTAL', colSpan: 5, styles: { halign: 'right', fontStyle: 'bold' } },
+                    { content: totalQty > 0 ? `${totalQty.toLocaleString('en-US')} kg` : '-', styles: { halign: 'right', fontStyle: 'bold' } },
+                    { content: totalTrucks > 0 ? totalTrucks.toString() : '-', styles: { halign: 'center', fontStyle: 'bold' } },
+                    { content: totalBilling.toLocaleString('en-IN', { minimumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold' } },
+                    '',
+                    '',
+                    { content: totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold' } },
+                    { content: totalDiscount.toLocaleString('en-IN', { minimumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold' } },
+                    { content: lastBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold' } }
+                ]],
+                theme: 'plain',
+                showFoot: 'lastPage',
+                styles: {
+                    fontSize: 9,
+                    cellPadding: 1.5,
+                    lineColor: [0, 0, 0],
+                    lineWidth: 0.1,
+                    textColor: [0, 0, 0],
+                    valign: 'middle'
+                },
+                headStyles: {
+                    fillColor: [240, 240, 240],
+                    textColor: [0, 0, 0],
+                    fontStyle: 'bold',
+                    halign: 'center',
+                    valign: 'middle',
+                    lineWidth: 0.1
+                },
+                footStyles: {
+                    fillColor: [240, 240, 240],
+                    textColor: [0, 0, 0],
+                    fontStyle: 'bold',
+                    lineWidth: 0.1
+                },
+                margin: { left: tableMargin, right: tableMargin },
+                columnStyles: {
+                    0: { cellWidth: 20, halign: 'center' }, // Date
+                    1: { cellWidth: 15, halign: 'center' }, // LC No
+                    2: { cellWidth: 25, halign: 'left', overflow: 'hidden' }, // Importer (Hide overlap)
+                    3: { cellWidth: 26, halign: 'left' }, // Product
+                    4: { cellWidth: 20, halign: 'center' }, // Port
+                    5: { cellWidth: 20, halign: 'right' }, // QTY
+                    6: { cellWidth: 12, halign: 'center' }, // Truck
+                    7: { cellWidth: 20, halign: 'right' }, // Billing Amt
+                    8: { cellWidth: 18, halign: 'center' }, // Method
+                    9: { cellWidth: 50, halign: 'left' }, // Reference / Bank
+                    10: { cellWidth: 20, halign: 'right' }, // Amount
+                    11: { cellWidth: 20, halign: 'right' }, // Discount
+                    12: { cellWidth: 20, halign: 'right', fontStyle: 'bold' } // Balance
+                }
+            });
+        }
 
         let finalY = doc.lastAutoTable.finalY + 40;
         if (finalY + 20 > pageHeight) {
