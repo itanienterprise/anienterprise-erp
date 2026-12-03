@@ -7,13 +7,11 @@ import { formatDate } from './helpers';
 
 export const getMilestoneTotalDollar = (mil, defaultLc) => {
     if (!mil) return 0;
-    if (mil.totalDollar) {
-        const val = parseFloat(mil.totalDollar);
-        if (val > 0) return val;
-    }
     const products = mil.productsList?.length > 0 ? mil.productsList : [];
     if (products.length > 0) {
-        return products.reduce((acc, p) => {
+        const prodSum = products.reduce((acc, p) => {
+            const pDol = parseFloat(p.totalDollar);
+            if (!isNaN(pDol) && pDol > 0) return acc + pDol;
             const q = parseFloat(p.quantity) || 0;
             const r = parseFloat(p.rate) || 0;
             const f = parseFloat(p.freight) || 0;
@@ -21,6 +19,11 @@ export const getMilestoneTotalDollar = (mil, defaultLc) => {
             const fScaled = f < 0.1 ? f * 1000 : f;
             return acc + q * (rScaled + fScaled);
         }, 0);
+        if (prodSum > 0) return prodSum;
+    }
+    if (mil.totalDollar) {
+        const val = parseFloat(mil.totalDollar);
+        if (val > 0) return val;
     }
     const qty = parseFloat(mil.quantity || 0);
     const rVal = parseFloat(mil.rate || 0);

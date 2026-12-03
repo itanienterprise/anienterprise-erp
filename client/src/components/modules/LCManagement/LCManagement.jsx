@@ -975,20 +975,21 @@ export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSales
             totalDollar: data.totalDollar || ''
         }];
 
-    const activeProducts = useMemo(() => {
-        const hasProductsList = activeMilestone.productsList && activeMilestone.productsList.length > 0;
+    const normalizeMilestoneProducts = (milestone, defaultLc) => {
+        if (!milestone) return [];
+        const hasProductsList = milestone.productsList && milestone.productsList.length > 0;
         const baseProducts = hasProductsList
-            ? activeMilestone.productsList
-            : (data.productsList?.length > 0
-                ? data.productsList
+            ? milestone.productsList
+            : (defaultLc?.productsList?.length > 0
+                ? defaultLc.productsList
                 : [{
-                    productName: data.productName || '',
-                    hsCode: data.hsCode || '',
-                    quantity: data.quantity || '',
-                    rate: data.rate || '',
-                    freight: data.freight || '',
-                    totalFreight: data.totalFreight || '',
-                    totalDollar: data.totalDollar || ''
+                    productName: defaultLc?.productName || '',
+                    hsCode: defaultLc?.hsCode || '',
+                    quantity: defaultLc?.quantity || '',
+                    rate: defaultLc?.rate || '',
+                    freight: defaultLc?.freight || '',
+                    totalFreight: defaultLc?.totalFreight || '',
+                    totalDollar: defaultLc?.totalDollar || ''
                 }]);
 
         return baseProducts.map((p, idx) => {
@@ -1000,7 +1001,7 @@ export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSales
                     const rVal = parseFloat(p.rate || 0);
                     scaledRate = rVal > 0 ? (rVal < 10 ? String(rVal * 1000) : String(p.rate)) : '';
                 } else {
-                    const rVal = parseFloat(activeMilestone.rate || p.rate || 0);
+                    const rVal = parseFloat(milestone.rate || p.rate || 0);
                     const ratePerTon = rVal > 0 ? (rVal < 10 ? rVal * 1000 : rVal) : 0;
                     const freightPerTon = fVal > 0 ? (fVal < 0.1 ? fVal * 1000 : fVal) : 0;
                     const baseRateVal = Math.max(0, ratePerTon - freightPerTon);
@@ -1008,10 +1009,10 @@ export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSales
                 }
                 return {
                     ...p,
-                    quantity: activeMilestone.quantity || p.quantity,
+                    quantity: milestone.quantity || p.quantity,
                     rate: scaledRate,
                     freight: scaledFreight,
-                    totalDollar: activeMilestone.totalDollar || p.totalDollar
+                    totalDollar: milestone.totalDollar || p.totalDollar
                 };
             }
             return {
@@ -1019,6 +1020,10 @@ export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSales
                 freight: scaledFreight
             };
         });
+    };
+
+    const activeProducts = useMemo(() => {
+        return normalizeMilestoneProducts(activeMilestone, data);
     }, [data, activeMilestone]);
 
     const adj = useMemo(() => {
@@ -3981,14 +3986,64 @@ export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSales
                                                 const prevQty = prevMilestone ? getMilestoneTotalQty(prevMilestone) : 0;
                                                 const diffQty = activeQty - prevQty;
 
-                                                // Use the base rate and freight from activeProducts (which correctly parses productsList)
-                                                const ratePerTon = parseFloat(activeProducts[0]?.rate || 0);
-                                                const freightPerTon = parseFloat(activeProducts[0]?.freight || 0);
+                                                const prevProducts = prevMilestone ? normalizeMilestoneProducts(prevMilestone, data) : [];
+                                                const normProdKey = (name) => String(name || '').trim().toLowerCase();
+
+                                                // Identify which product line(s) were added or modified in this amendment
+                                                const changedItems = [];
+                                                activeProducts.forEach((item, idx) => {
+                                                    const key = normProdKey(item.productName);
+                                                    const prevMatch = key
+                                                        ? prevProducts.find(pp => normProdKey(pp.productName) === key)
+                                                        : prevProducts[idx];
+                                                    const itemQty = parseFloat(item.quantity || 0);
+                                                    const itemRate = parseFloat(item.rate || 0);
+                                                    const itemFreight = parseFloat(item.freight || 0);
+                                                    const prevItemQty = prevMatch ? parseFloat(prevMatch.quantity || 0) : 0;
+                                                    const prevItemRate = prevMatch ? parseFloat(prevMatch.rate || 0) : 0;
+                                                    const prevItemFreight = prevMatch ? parseFloat(prevMatch.freight || 0) : 0;
+
+                                                    const dQty = itemQty - prevItemQty;
+                                                    const rateChanged = Math.abs(itemRate - prevItemRate) > 0.001 || Math.abs(itemFreight - prevItemFreight) > 0.001;
+                                                    if (!prevMatch || Math.abs(dQty) > 0.001 || rateChanged) {
+                                                        changedItems.push({ item, dQty, itemQty, itemRate, itemFreight });
+                                                    }
+                                                });
+
+                                                let ratePerTon = parseFloat(activeProducts[0]?.rate || 0);
+                                                let freightPerTon = parseFloat(activeProducts[0]?.freight || 0);
+                                                if (changedItems.length === 1) {
+                                                    ratePerTon = changedItems[0].itemRate;
+                                                    freightPerTon = changedItems[0].itemFreight;
+                                                } else if (changedItems.length > 1) {
+                                                    const qtyChanged = changedItems.filter(ci => Math.abs(ci.dQty) > 0.001);
+                                                    const weightList = qtyChanged.length > 0 ? qtyChanged : changedItems;
+                                                    const totalWeight = weightList.reduce((sum, ci) => sum + (qtyChanged.length > 0 ? Math.abs(ci.dQty) : ci.itemQty), 0);
+                                                    if (totalWeight > 0) {
+                                                        ratePerTon = parseFloat((weightList.reduce((sum, ci) => sum + ci.itemRate * (qtyChanged.length > 0 ? Math.abs(ci.dQty) : ci.itemQty), 0) / totalWeight).toFixed(2));
+                                                        freightPerTon = parseFloat((weightList.reduce((sum, ci) => sum + ci.itemFreight * (qtyChanged.length > 0 ? Math.abs(ci.dQty) : ci.itemQty), 0) / totalWeight).toFixed(2));
+                                                    }
+                                                }
 
                                                 const dollarRate = parseFloat(activeMilestone.dollarRate || data.dollarRate || 0);
 
-                                                const prevDollar = prevMilestone ? getMilestoneTotalDollar(prevMilestone, data) : 0;
-                                                const activeDollar = getMilestoneTotalDollar(activeMilestone, data);
+                                                const getProdTotalDollar = (prods, mil) => {
+                                                    if (mil?.productsList && mil.productsList.length > 0 && prods.length > 0) {
+                                                        const sum = prods.reduce((acc, p) => {
+                                                            const pDol = parseFloat(p.totalDollar || 0);
+                                                            if (pDol > 0) return acc + pDol;
+                                                            const q = parseFloat(p.quantity || 0);
+                                                            const r = parseFloat(p.rate || 0);
+                                                            const f = parseFloat(p.freight || 0);
+                                                            return acc + q * (r + f);
+                                                        }, 0);
+                                                        if (sum > 0) return sum;
+                                                    }
+                                                    return getMilestoneTotalDollar(mil, data);
+                                                };
+
+                                                const prevDollar = prevMilestone ? getProdTotalDollar(prevProducts, prevMilestone) : 0;
+                                                const activeDollar = getProdTotalDollar(activeProducts, activeMilestone);
                                                 const diffDollar = activeDollar - prevDollar;
                                                 const diffAmount = diffDollar * dollarRate;
                                                 const sign = diffQty >= 0 ? '+' : '';
@@ -5585,13 +5640,11 @@ const getMilestoneTotalQty = (mil) => {
 
 export const getMilestoneTotalDollar = (mil, defaultLc) => {
     if (!mil) return 0;
-    if (mil.totalDollar) {
-        const val = parseFloat(mil.totalDollar);
-        if (val > 0) return val;
-    }
     const products = mil.productsList?.length > 0 ? mil.productsList : [];
     if (products.length > 0) {
-        return products.reduce((acc, p) => {
+        const prodSum = products.reduce((acc, p) => {
+            const pDol = parseFloat(p.totalDollar);
+            if (!isNaN(pDol) && pDol > 0) return acc + pDol;
             const q = parseFloat(p.quantity) || 0;
             const r = parseFloat(p.rate) || 0;
             const f = parseFloat(p.freight) || 0;
@@ -5599,6 +5652,11 @@ export const getMilestoneTotalDollar = (mil, defaultLc) => {
             const fScaled = f < 0.1 ? f * 1000 : f;
             return acc + q * (rScaled + fScaled);
         }, 0);
+        if (prodSum > 0) return prodSum;
+    }
+    if (mil.totalDollar) {
+        const val = parseFloat(mil.totalDollar);
+        if (val > 0) return val;
     }
     const qty = parseFloat(mil.quantity || 0);
     const rVal = parseFloat(mil.rate || 0);
