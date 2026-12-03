@@ -3148,8 +3148,11 @@ export const generateSaleInvoicePDF = async (sale, allCustomers = [], docType = 
         const invOrChallan = docType === 'challan'
             ? `Delivery_Challan_${sale.challanNo || sale.invoiceNo || 'Document'}`
             : `Sale_Invoice_${sale.invoiceNo || sale.challanNo || 'Document'}`;
-        const custSuffix = sale.customerName ? `_${sale.customerName}` : '';
-        openPdfDocument(doc, `${invOrChallan}${custSuffix}`);
+        const partyName = (sale.companyName || customer?.companyName || sale.customerName || '').trim();
+        const custSuffix = partyName ? `_${partyName}` : '';
+        const formattedInvDate = formatDate(sale.date);
+        const dateSuffix = formattedInvDate && formattedInvDate !== '-' ? `_${formattedInvDate}` : '';
+        openPdfDocument(doc, `${invOrChallan}${custSuffix}${dateSuffix}`);
 
     } catch (error) {
         console.error("Invoice PDF Generation Error:", error);
