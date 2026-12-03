@@ -5,7 +5,7 @@
  * 
  * Usage:
  *   node build-apks.js dev   # Build dev APK (http://192.168.0.243:3000)
- *   node build-apks.js main  # Build main APK (http://189.31.39.166:3000)
+ *   node build-apks.js main  # Build main APK (https://erp.anienterprises.com.bd)
  *   node build-apks.js all   # Build both dev and main APKs sequentially
  */
 
@@ -36,7 +36,7 @@ const CONFIGS = {
   main: {
     target: 'main',
     label: 'MAIN',
-    serverUrl: 'http://189.31.39.166:3000',
+    serverUrl: 'https://erp.anienterprises.com.bd',
     appId: 'com.anienterprise.erp',
     appName: 'ANI ERP',
     outputName: 'ANI-ERP-Main.apk',
@@ -89,9 +89,10 @@ function updateAndroidConfigs(config) {
       const json = JSON.parse(fs.readFileSync(filePath, 'utf8'));
       json.appId = config.appId;
       json.appName = config.appName;
+      const isHttps = config.serverUrl.startsWith('https://');
       json.server = json.server || {};
-      json.server.androidScheme = 'http';
-      json.server.cleartext = true;
+      json.server.androidScheme = isHttps ? 'https' : 'http';
+      json.server.cleartext = !isHttps;
       fs.writeFileSync(filePath, JSON.stringify(json, null, 2) + '\n', 'utf8');
     }
   };

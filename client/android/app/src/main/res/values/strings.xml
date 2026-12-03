@@ -4,5 +4,5 @@
     <string name="title_activity_main">ANI ERP</string>
     <string name="package_name">com.anienterprise.erp</string>
     <string name="custom_url_scheme">com.anienterprise.erp</string>
-    <string name="server_url">http://189.31.39.166:3000</string>
+    <string name="server_url">https://erp.anienterprises.com.bd</string>
 </resources>

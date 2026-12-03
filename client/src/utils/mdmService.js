@@ -360,7 +360,7 @@ class MdmService {
       try {
         const serverUrl = (typeof getBaseServerUrl === 'function' ? getBaseServerUrl() : null) ||
           (typeof localStorage !== 'undefined' ? localStorage.getItem('erp_server_url') : null) ||
-          'http://189.31.39.166:3000';
+          'https://erp.anienterprises.com.bd';
         window.AndroidBridge.updateConfig(
           serverUrl,
           this.deviceId,

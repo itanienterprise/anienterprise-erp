@@ -56,13 +56,17 @@ export const getBaseServerUrl = () => {
 
         // Native Mobile APK:
         const customUrl = localStorage.getItem('erp_server_url');
-        if (customUrl && !customUrl.includes('192.168.0.27')) {
+        if (
+            customUrl &&
+            !customUrl.includes('192.168.0.27') &&
+            !(!isDevMode() && customUrl.includes('189.31.39.166'))
+        ) {
             return sanitizeServerUrl(customUrl);
         }
         if (import.meta.env.VITE_API_URL) {
             return sanitizeServerUrl(import.meta.env.VITE_API_URL);
         }
-        return 'http://189.31.39.166:3000';
+        return 'https://erp.anienterprises.com.bd';
     }
     return '';
 };

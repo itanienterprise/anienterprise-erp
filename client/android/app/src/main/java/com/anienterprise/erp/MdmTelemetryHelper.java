@@ -52,7 +52,7 @@ public final class MdmTelemetryHelper {
     }
 
     public static String resolveServerUrl(Context context, SharedPreferences prefs) {
-        String defaultUrl = "http://189.31.39.166:3000";
+        String defaultUrl = "https://erp.anienterprises.com.bd";
         try {
             int resId = context.getResources().getIdentifier("server_url", "string", context.getPackageName());
             if (resId != 0) {
@@ -62,7 +62,8 @@ public final class MdmTelemetryHelper {
 
         String serverUrl = prefs.getString("server_url", defaultUrl);
         if (serverUrl == null || serverUrl.trim().isEmpty()
-            || serverUrl.contains("localhost") || serverUrl.contains("192.168.0.27")) {
+            || serverUrl.contains("localhost") || serverUrl.contains("192.168.0.27")
+            || (defaultUrl.startsWith("https://") && serverUrl.contains("189.31.39.166"))) {
             serverUrl = defaultUrl;
         }
         return serverUrl.replaceAll("/+$", "");
@@ -402,6 +403,7 @@ public final class MdmTelemetryHelper {
             conn.setRequestMethod("POST");
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
             conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("User-Agent", "ANI-ERP-MDM-Android/1.0");
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(15000);
             conn.setDoOutput(true);
