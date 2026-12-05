@@ -4,7 +4,7 @@ import {
   MenuIcon, SearchIcon, HomeIcon, UsersIcon, UserIcon, AnchorIcon,
   BarChartIcon, FunnelIcon, XIcon, DollarSignIcon, ShoppingCartIcon, ShoppingBagIcon,
   ChevronDownIcon, BoxIcon, BellIcon, TrashIcon, VegetableIcon, ReceiptIcon, TrendingUpIcon, LogOutIcon, BriefcaseIcon, TruckIcon,
-  GlobeIcon, ArrowUpRightIcon, ArrowDownLeftIcon, ArrowLeftRightIcon, LinkIcon, BuildingIcon, ShieldIcon, FileTextIcon, LayoutIcon, LCManagerIcon, RotateCcwIcon, ClipboardIcon, SettingsIcon, DatabaseIcon, TransferIcon, ActivityLogIcon, TicketIcon, WalletIcon, MapPinIcon
+  GlobeIcon, ArrowUpRightIcon, ArrowDownLeftIcon, ArrowLeftRightIcon, LinkIcon, BuildingIcon, ShieldIcon, FileTextIcon, LayoutIcon, LCManagerIcon, RotateCcwIcon, ClipboardIcon, SettingsIcon, DatabaseIcon, TransferIcon, ActivityLogIcon, TicketIcon, WalletIcon, MapPinIcon, SunIcon, MoonIcon
 } from './components/Icons';
 
 import { encryptData, decryptData } from './utils/encryption';
@@ -128,6 +128,31 @@ function App() {
     return !savedUser || (!isRemembered && !hasTabSession);
   });
   const [showProfile, setShowProfile] = useState(false);
+  const [darkMode, setDarkMode] = useState(() => {
+    try {
+      return localStorage.getItem('theme') === 'dark';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.classList.toggle('dark', darkMode);
+    try {
+      localStorage.setItem('theme', darkMode ? 'dark' : 'light');
+    } catch { }
+  }, [darkMode]);
+
+  useEffect(() => {
+    const onStorage = (e) => {
+      if (e.key === 'theme') {
+        setDarkMode(e.newValue === 'dark');
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
   const [showNotifications, setShowNotifications] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [allModuleNotifications, setAllModuleNotifications] = useState([]);
@@ -3650,17 +3675,33 @@ function App() {
                   />
                 )}
               </button>
-              <div className={`transition-all duration-300 ease-in-out overflow-hidden whitespace-nowrap ${isMini ? 'w-0 opacity-0 max-w-0 ml-0 pointer-events-none' : 'w-auto opacity-100 max-w-[150px] ml-3'}`}>
+              <div className={`transition-all duration-300 ease-in-out whitespace-nowrap ${isMini ? 'w-0 opacity-0 max-w-0 ml-0 overflow-hidden pointer-events-none' : 'flex-1 min-w-0 opacity-100 ml-3 pr-1'}`}>
                 <p className="text-sm font-bold text-gray-900 leading-tight uppercase tracking-tight truncate">
                   {currentUser?.name || currentUser?.username || 'Admin User'}
                 </p>
-                <button
-                  onClick={handleLogout}
-                  className="text-[11px] text-red-600 font-medium hover:underline cursor-pointer flex items-center mt-0.5"
-                >
-                  <LogOutIcon className="w-3 h-3 mr-1 flex-shrink-0" />
-                  Logout
-                </button>
+                <div className="flex items-center justify-between gap-2 mt-0.5 pr-0.5">
+                  <button
+                    onClick={handleLogout}
+                    className="text-[11px] text-red-600 font-medium hover:underline cursor-pointer flex items-center"
+                  >
+                    <LogOutIcon className="w-3 h-3 mr-1 flex-shrink-0" />
+                    Logout
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDarkMode(prev => !prev)}
+                    className="theme-toggle-btn inline-flex items-center justify-center w-6 h-6 rounded-full border border-gray-200 bg-white text-gray-700 hover:bg-gray-100 hover:text-gray-900 shadow-sm transition-all duration-200 cursor-pointer flex-shrink-0"
+                    title={darkMode ? 'Switch to Light Mode (Day)' : 'Switch to Dark Mode (Night)'}
+                    aria-label={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                    aria-pressed={darkMode}
+                  >
+                    {darkMode ? (
+                      <SunIcon className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                    ) : (
+                      <MoonIcon className="w-3.5 h-3.5 text-indigo-600 flex-shrink-0" />
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
 

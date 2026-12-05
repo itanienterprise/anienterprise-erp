@@ -8,6 +8,15 @@
   <title>ANI Enterprise ERP</title>
   <link rel="icon" type="image/png" href="/logo.png" />
   <script>
+    (function () {
+      try {
+        if (localStorage.getItem('theme') === 'dark') {
+          document.documentElement.classList.add('dark');
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <script>
     // Silence internal framework/HMR/socket noise in the browser console
     (function () {
       var filterPrefixes = ['[vite]', '[Socket'];
