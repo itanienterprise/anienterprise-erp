@@ -2344,17 +2344,30 @@ const LCPurchaseManagement = ({ currentUser, addNotification, refreshPendingIndi
                                                                     const rCost = parseFloat(rec.costingKg) || 0;
                                                                     const rTruckCount = parseFloat(rec.trucks) || (Array.isArray(rec.truckNumbers) && rec.truckNumbers.length ? rec.truckNumbers.length : 1);
 
-                                                                    let rTruckNo = rec.truckNo || '';
-                                                                    if (Array.isArray(rec.truckNumbers) && rec.truckNumbers.length > 0) {
-                                                                        const validTrucks = rec.truckNumbers.filter(t => t && String(t).trim());
-                                                                        if (validTrucks.length > 0) {
-                                                                            rTruckNo = validTrucks.join(', ');
-                                                                        }
-                                                                    }
-                                                                    if (!rTruckNo) rTruckNo = '—';
-
                                                                     const lcInfo = getLcReceiveInfoForDealReceive(rec);
                                                                     const statusBadge = getStockStatusBadge(lcInfo.status);
+
+                                                                    const isVehiclePlate = (val) => {
+                                                                        const s = String(val || '').trim();
+                                                                        return s.length >= 4 && !/^\d{1,3}$/.test(s);
+                                                                    };
+                                                                    const truckArr = Array.isArray(rec.truckNumbers)
+                                                                        ? rec.truckNumbers.map(t => String(t || '').trim()).filter(Boolean)
+                                                                        : [];
+                                                                    const plateArr = truckArr.filter(isVehiclePlate);
+                                                                    const recTruckStr = String(rec.truckNo || '').trim();
+                                                                    const cogTruckStr = String(lcInfo.matchedCog?.truckNo || '').trim();
+                                                                    const stockTruckStr = String(lcInfo.matchedStock?.truckNo || '').trim();
+
+                                                                    const rTruckNo = isVehiclePlate(recTruckStr)
+                                                                        ? recTruckStr
+                                                                        : plateArr.length > 0
+                                                                            ? plateArr.join(', ')
+                                                                            : isVehiclePlate(cogTruckStr)
+                                                                                ? cogTruckStr
+                                                                                : isVehiclePlate(stockTruckStr)
+                                                                                    ? stockTruckStr
+                                                                                    : (recTruckStr || truckArr.join(', ') || cogTruckStr || stockTruckStr || '—');
 
                                                                     return (
                                                                         <tr key={rec._id || rIdx} className="hover:bg-blue-50/30 transition-colors">
