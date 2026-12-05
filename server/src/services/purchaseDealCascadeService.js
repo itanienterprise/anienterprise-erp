@@ -315,12 +315,18 @@ async function cascadeDealReceiveUpdate(dealReceiveId, newDr = {}, oldDr = {}, c
             const cogDrRefId = String(cog.dealReceiveRefId || '').trim();
             const cogDrIdClean = cleanId(cog.dealReceiveId);
             const cogInvClean = cleanId(cog.invoiceNo);
+            const drLcClean = cleanId(newDr._lcNo || newDr.lcNo || newDr._lcInfo?.lcNo || oldDr._lcNo || oldDr.lcNo || '');
+            const cogLcClean = cleanId(cog.lcNo);
+            const belongsToOtherDr =
+                (cogDrRefId && normDrId && cogDrRefId !== normDrId) ||
+                (cogDrIdClean && cleanNewRecId && cogDrIdClean !== cleanNewRecId);
+            const lcCompatible = !drLcClean || !cogLcClean || drLcClean === cogLcClean;
 
             const isMatchingCog =
                 (normDrId && cogDrRefId && cogDrRefId === normDrId) ||
                 (cleanNewRecId && cogDrIdClean && cogDrIdClean === cleanNewRecId) ||
                 (cleanOldRecId && cogDrIdClean && cogDrIdClean === cleanOldRecId) ||
-                (cleanOldInv && cogInvClean && cogInvClean === cleanOldInv && (!supplierVal || normalize(cog.supplier) === normalize(supplierVal)));
+                (!belongsToOtherDr && lcCompatible && cleanOldInv && cogInvClean && cogInvClean === cleanOldInv && (!supplierVal || normalize(cog.supplier) === normalize(supplierVal)));
 
             if (!isMatchingCog) continue;
 
@@ -467,10 +473,10 @@ async function cascadeDealReceiveUpdate(dealReceiveId, newDr = {}, oldDr = {}, c
             }
         }
 
-        // Direct fallback: Update Stock directly ONLY if invoiceNo matches (NEVER by truckNo alone,
-        // since the same truck makes many trips across different LCs, invoices, and brands!)
+        // Direct fallback: Update Stock directly ONLY if BOTH lcNo and invoiceNo match
+        // (NEVER match by invoiceNo alone across different LCs, since different LCs can share the same invoiceNo!)
         const cleanDrLc = cleanId(newDr._lcNo || newDr.lcNo || newDr._lcInfo?.lcNo || oldDr._lcNo || oldDr.lcNo || '');
-        if (cleanNewInv || cleanOldInv) {
+        if (cleanDrLc && (cleanNewInv || cleanOldInv)) {
             const stockDocs = await Stock.find({});
             for (const doc of stockDocs) {
                 if (visited.stocks.has(String(doc._id))) continue;
@@ -480,7 +486,7 @@ async function cascadeDealReceiveUpdate(dealReceiveId, newDr = {}, oldDr = {}, c
 
                 const stInvClean = cleanId(stock.invoiceNo);
                 const stLcClean = cleanId(stock.lcNo);
-                const lcCompatible = !cleanDrLc || !stLcClean || stLcClean === cleanDrLc;
+                const lcCompatible = Boolean(cleanDrLc && stLcClean && stLcClean === cleanDrLc);
                 const matchesInv = lcCompatible && (
                     (cleanNewInv && stInvClean && stInvClean === cleanNewInv) ||
                     (cleanOldInv && stInvClean && stInvClean === cleanOldInv)
@@ -490,7 +496,7 @@ async function cascadeDealReceiveUpdate(dealReceiveId, newDr = {}, oldDr = {}, c
                     hasMatchingEntry = stock.entries.some(e => {
                         const eInv = cleanId(e.invoiceNo);
                         const eLc = cleanId(e.lcNo || stock.lcNo);
-                        const eLcOk = !cleanDrLc || !eLc || eLc === cleanDrLc;
+                        const eLcOk = Boolean(cleanDrLc && eLc && eLc === cleanDrLc);
                         return eLcOk && (
                             (cleanNewInv && eInv && eInv === cleanNewInv) ||
                             (cleanOldInv && eInv && eInv === cleanOldInv)
@@ -540,7 +546,7 @@ async function cascadeDealReceiveUpdate(dealReceiveId, newDr = {}, oldDr = {}, c
                     stock.entries.forEach(entry => {
                         const eInv = cleanId(entry.invoiceNo);
                         const eLc = cleanId(entry.lcNo || stock.lcNo);
-                        const eLcOk = !cleanDrLc || !eLc || eLc === cleanDrLc;
+                        const eLcOk = Boolean(cleanDrLc && eLc && eLc === cleanDrLc);
                         if (eLcOk && ((cleanNewInv && eInv && eInv === cleanNewInv) || (cleanOldInv && eInv && eInv === cleanOldInv))) {
                             if (invoiceNoVal) entry.invoiceNo = invoiceNoVal;
                             if (truckNoVal) entry.truckNo = truckNoVal;
@@ -687,11 +693,17 @@ async function cascadeCostOfGoodsUpdate(cogId, newCog = {}, oldCog = {}, context
             const stMatchedCogId = String(stock.matchedCogId || '').trim();
             const stInvClean = cleanId(stock.invoiceNo);
             const stLcClean = cleanId(stock.lcNo);
+            const lcMatchesNew = Boolean(cleanNewLc && stLcClean && stLcClean === cleanNewLc);
+            const lcMatchesOld = Boolean(cleanOldLc && stLcClean && stLcClean === cleanOldLc);
+            const stLcCompatible = (!cleanNewLc && !cleanOldLc) || !stLcClean || lcMatchesNew || lcMatchesOld;
+            const stCogIdAvailable = !stMatchedCogId || !normCogId || stMatchedCogId === normCogId;
 
             const isMatchingStock =
-                (normCogId && stMatchedCogId && stMatchedCogId === normCogId) ||
-                (cleanNewInv && stInvClean && stInvClean === cleanNewInv && (!cleanNewLc || !stLcClean || stLcClean === cleanNewLc)) ||
-                (cleanOldInv && stInvClean && stInvClean === cleanOldInv && (!cleanOldLc || !stLcClean || stLcClean === cleanOldLc));
+                (normCogId && stMatchedCogId && stMatchedCogId === normCogId && stLcCompatible) ||
+                (stCogIdAvailable && (
+                    (cleanNewInv && stInvClean && stInvClean === cleanNewInv && lcMatchesNew) ||
+                    (cleanOldInv && stInvClean && stInvClean === cleanOldInv && lcMatchesOld)
+                ));
 
             let hasMatchingEntry = false;
             if (Array.isArray(stock.entries)) {
@@ -699,9 +711,15 @@ async function cascadeCostOfGoodsUpdate(cogId, newCog = {}, oldCog = {}, context
                     const eCogId = String(e.matchedCogId || '').trim();
                     const eInv = cleanId(e.invoiceNo);
                     const eLc = cleanId(e.lcNo || stock.lcNo);
-                    return (normCogId && eCogId && eCogId === normCogId) ||
-                           (cleanNewInv && eInv && eInv === cleanNewInv && (!cleanNewLc || !eLc || eLc === cleanNewLc)) ||
-                           (cleanOldInv && eInv && eInv === cleanOldInv && (!cleanOldLc || !eLc || eLc === cleanOldLc));
+                    const eMatchesNewLc = Boolean(cleanNewLc && eLc && eLc === cleanNewLc);
+                    const eMatchesOldLc = Boolean(cleanOldLc && eLc && eLc === cleanOldLc);
+                    const eLcOk = (!cleanNewLc && !cleanOldLc) || !eLc || eMatchesNewLc || eMatchesOldLc;
+                    const eCogAvailable = !eCogId || !normCogId || eCogId === normCogId;
+                    return (normCogId && eCogId && eCogId === normCogId && eLcOk) ||
+                           (eCogAvailable && (
+                               (cleanNewInv && eInv && eInv === cleanNewInv && eMatchesNewLc) ||
+                               (cleanOldInv && eInv && eInv === cleanOldInv && eMatchesOldLc)
+                           ));
                 });
             }
 
@@ -757,9 +775,16 @@ async function cascadeCostOfGoodsUpdate(cogId, newCog = {}, oldCog = {}, context
                 stock.entries.forEach(entry => {
                     const eCogId = String(entry.matchedCogId || '').trim();
                     const eInv = cleanId(entry.invoiceNo);
-                    const eMatch = (normCogId && eCogId && eCogId === normCogId) ||
-                                  (cleanNewInv && eInv && eInv === cleanNewInv) ||
-                                  (cleanOldInv && eInv && eInv === cleanOldInv);
+                    const eLc = cleanId(entry.lcNo || stock.lcNo);
+                    const eMatchesNewLc = Boolean(cleanNewLc && eLc && eLc === cleanNewLc);
+                    const eMatchesOldLc = Boolean(cleanOldLc && eLc && eLc === cleanOldLc);
+                    const eLcOk = (!cleanNewLc && !cleanOldLc) || !eLc || eMatchesNewLc || eMatchesOldLc;
+                    const eCogAvailable = !eCogId || !normCogId || eCogId === normCogId;
+                    const eMatch = (normCogId && eCogId && eCogId === normCogId && eLcOk) ||
+                                  (eCogAvailable && (
+                                      (cleanNewInv && eInv && eInv === cleanNewInv && eMatchesNewLc) ||
+                                      (cleanOldInv && eInv && eInv === cleanOldInv && eMatchesOldLc)
+                                  ));
                     if (eMatch) {
                         if (normCogId) entry.matchedCogId = normCogId;
                         if (targetInvoiceNo) entry.invoiceNo = targetInvoiceNo;
@@ -797,12 +822,17 @@ async function cascadeCostOfGoodsUpdate(cogId, newCog = {}, oldCog = {}, context
                 const drIdStr = String(doc._id);
                 const drRecIdClean = cleanId(dr.receiveId);
                 const drInvClean = cleanId(dr.invoiceNo);
+                const drLcClean = cleanId(dr._lcNo || dr.lcNo || dr._lcInfo?.lcNo || '');
+                const hasExplicitDrRef = Boolean(targetDrRefId || cleanTargetDrId);
+                const drLcOk = !drLcClean || !cleanNewLc || drLcClean === cleanNewLc || (cleanOldLc && drLcClean === cleanOldLc);
 
                 const isMatch =
                     (targetDrRefId && drIdStr === targetDrRefId) ||
                     (cleanTargetDrId && drRecIdClean === cleanTargetDrId) ||
-                    (cleanNewInv && drInvClean === cleanNewInv && (!targetSupplier || normalize(dr.supplier) === normalize(targetSupplier))) ||
-                    (cleanOldInv && drInvClean === cleanOldInv && (!targetSupplier || normalize(dr.supplier) === normalize(targetSupplier)));
+                    (!hasExplicitDrRef && drLcOk && (
+                        (cleanNewInv && drInvClean === cleanNewInv && (!targetSupplier || normalize(dr.supplier) === normalize(targetSupplier))) ||
+                        (cleanOldInv && drInvClean === cleanOldInv && (!targetSupplier || normalize(dr.supplier) === normalize(targetSupplier)))
+                    ));
 
                 if (!isMatch) continue;
 
@@ -1087,6 +1117,21 @@ async function cascadeStockUpdate(stockId, newStock = {}, oldStock = {}, context
 
             // ─── 1. UPSTREAM: Update Cost of Goods (CostOfGoods) ─────────────
             const cogDocs = await CostOfGoods.find({});
+            const drIdsOwnedByOtherLcs = new Set();
+            const drReceiveIdsOwnedByOtherLcs = new Set();
+            let matchedAnyCogForEntry = false;
+
+            for (const cDoc of cogDocs) {
+                const cogPre = getDecrypted(cDoc);
+                if (cogPre) {
+                    const cLc = cleanId(cogPre.lcNo);
+                    if (cleanEntryLc && cLc && cLc !== cleanEntryLc) {
+                        if (cogPre.dealReceiveRefId) drIdsOwnedByOtherLcs.add(String(cogPre.dealReceiveRefId).trim());
+                        if (cogPre.dealReceiveId) drReceiveIdsOwnedByOtherLcs.add(cleanId(cogPre.dealReceiveId));
+                    }
+                }
+            }
+
             for (const cDoc of cogDocs) {
                 if (visited.cogs.has(String(cDoc._id))) continue;
 
@@ -1096,18 +1141,22 @@ async function cascadeStockUpdate(stockId, newStock = {}, oldStock = {}, context
                 const cogIdStr = String(cDoc._id);
                 const cogInvClean = cleanId(cog.invoiceNo);
                 const cogLcClean = cleanId(cog.lcNo);
+                const cogLcMatchesEntry = Boolean(cleanEntryLc && cogLcClean && cogLcClean === cleanEntryLc);
+                const cogLcMatchesOld = Boolean(cleanOldLc && cogLcClean && cogLcClean === cleanOldLc);
+                const cogLcCompatible = (!cleanEntryLc && !cleanOldLc) || !cogLcClean || cogLcMatchesEntry || cogLcMatchesOld;
 
                 const matchesCog =
-                    (entryCogId && cogIdStr === entryCogId) ||
-                    (cleanEntryInv && cogInvClean && cogInvClean === cleanEntryInv && (!cleanEntryLc || !cogLcClean || cogLcClean === cleanEntryLc)) ||
-                    (cogInvClean && oldInvoices.has(cogInvClean) && (!cleanOldLc || !cogLcClean || cogLcClean === cleanOldLc));
+                    (entryCogId && cogIdStr === entryCogId && cogLcCompatible) ||
+                    (cleanEntryInv && cogInvClean && cogInvClean === cleanEntryInv && cogLcMatchesEntry) ||
+                    (cogInvClean && oldInvoices.has(cogInvClean) && (cogLcMatchesOld || cogLcMatchesEntry));
 
                 if (!matchesCog) continue;
 
+                matchedAnyCogForEntry = true;
                 visited.cogs.add(cogIdStr);
                 let cogModified = false;
 
-                if (targetLcNo && cog.lcNo !== targetLcNo) {
+                if (targetLcNo && cog.lcNo !== targetLcNo && (!cogLcClean || cogLcClean === cleanEntryLc || cogLcClean === cleanOldLc)) {
                     cog.lcNo = targetLcNo;
                     cogModified = true;
                 }
@@ -1164,12 +1213,17 @@ async function cascadeStockUpdate(stockId, newStock = {}, oldStock = {}, context
                     const drIdStr = String(dDoc._id);
                     const drRecIdClean = cleanId(dr.receiveId);
                     const drInvClean = cleanId(dr.invoiceNo);
+                    const hasExplicitDrRef = Boolean(targetDrRefId || cleanTargetDrId);
+                    const drLcClean = cleanId(dr._lcNo || dr.lcNo || dr._lcInfo?.lcNo || '');
+                    const drLcOk = !drLcClean || !cleanEntryLc || drLcClean === cleanEntryLc;
 
                     const matchesDr =
                         (targetDrRefId && drIdStr === targetDrRefId) ||
                         (cleanTargetDrId && drRecIdClean === cleanTargetDrId) ||
-                        (cleanEntryInv && drInvClean && drInvClean === cleanEntryInv) ||
-                        (drInvClean && oldInvoices.has(drInvClean));
+                        (!hasExplicitDrRef && drLcOk && !drIdsOwnedByOtherLcs.has(drIdStr) && !(drRecIdClean && drReceiveIdsOwnedByOtherLcs.has(drRecIdClean)) && (
+                            (cleanEntryInv && drInvClean && drInvClean === cleanEntryInv && (!cog.supplier || !dr.supplier || normalize(cog.supplier) === normalize(dr.supplier))) ||
+                            (drInvClean && oldInvoices.has(drInvClean) && (!cog.supplier || !dr.supplier || normalize(cog.supplier) === normalize(dr.supplier)))
+                        ));
 
                     if (!matchesDr) continue;
 
@@ -1277,13 +1331,21 @@ async function cascadeStockUpdate(stockId, newStock = {}, oldStock = {}, context
                 }
             }
 
-            // Fallback: If no COG was found/linked, check DealReceive directly by invoice
+            // Fallback: ONLY if no COG was found/linked, check DealReceive directly (and never touch DealReceives owned by another LC)
+            if (!matchedAnyCogForEntry) {
             const remainingDrDocs = await DealReceive.find({});
             for (const dDoc of remainingDrDocs) {
                 if (visited.drs.has(String(dDoc._id))) continue;
 
                 const dr = getDecrypted(dDoc);
                 if (!dr) continue;
+
+                const drIdStr = String(dDoc._id);
+                const drRecIdClean = cleanId(dr.receiveId);
+                if (drIdsOwnedByOtherLcs.has(drIdStr) || (drRecIdClean && drReceiveIdsOwnedByOtherLcs.has(drRecIdClean))) continue;
+
+                const drLcClean = cleanId(dr._lcNo || dr.lcNo || dr._lcInfo?.lcNo || '');
+                if (cleanEntryLc && drLcClean && drLcClean !== cleanEntryLc) continue;
 
                 const drInvClean = cleanId(dr.invoiceNo);
                 const matchesDr = (cleanEntryInv && drInvClean && drInvClean === cleanEntryInv) ||
@@ -1377,6 +1439,7 @@ async function cascadeStockUpdate(stockId, newStock = {}, oldStock = {}, context
                         await syncDealQuantitiesForDeal(dealDoc._id, deal.purchaseId);
                     }
                 }
+            }
             }
         }
     } catch (err) {

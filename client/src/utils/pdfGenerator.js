@@ -14048,6 +14048,7 @@ export const generatePurchaseDealReportPDF = async (deals = [], filters = {}, da
             const recInvoice = String(r.invoiceNo || '').trim().toLowerCase();
             const recProduct = String(r.product || r.productName || deal?.productName || '').trim().toLowerCase();
             const recBrand = String(r.brand || deal?.brand || '').trim().toLowerCase();
+            const recSupplier = String(r.supplier || r.supplierName || deal?.supplierName || '').trim().toLowerCase();
             const targetTruck = String(r.truckNo || '').trim().toLowerCase();
 
             const matchedCog = (cogList || []).find(cog => {
@@ -14060,7 +14061,12 @@ export const generatePurchaseDealReportPDF = async (deals = [], filters = {}, da
             }) || (recInvoice ? (cogList || []).find(cog => {
                 const cogInv = String(cog.invoiceNo || '').trim().toLowerCase();
                 const cogProd = String(cog.product || '').trim().toLowerCase();
-                return cogInv && cogInv === recInvoice && (!recProduct || !cogProd || recProduct === cogProd);
+                const cogBrand = String(cog.brand || '').trim().toLowerCase();
+                const cogSupp = String(cog.supplier || cog.supplierName || '').trim().toLowerCase();
+                return cogInv && cogInv === recInvoice &&
+                    (!recProduct || !cogProd || recProduct === cogProd) &&
+                    (!recBrand || !cogBrand || recBrand === cogBrand) &&
+                    (!recSupplier || !cogSupp || recSupplier === cogSupp);
             }) : null);
 
             const baseLcNo = (matchedCog && matchedCog.lcNo) || r.lcNo || r.lcNumber || r.lc || deal?.lcNo || deal?.lcNumber || deal?.lc || '';
@@ -14074,8 +14080,8 @@ export const generatePurchaseDealReportPDF = async (deals = [], filters = {}, da
                 const targetBrand = String(matchedCog?.brand || recBrand || '').trim().toLowerCase();
 
                 matchedStock = stList.find(st => {
-                    if (cogIdStr && st.matchedCogId && String(st.matchedCogId) === cogIdStr) return true;
                     const stLc = String(st.lcNo || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+                    if (cogIdStr && st.matchedCogId && String(st.matchedCogId) === cogIdStr && (!targetLc || !stLc || targetLc === stLc)) return true;
                     const stInv = String(st.invoiceNo || '').trim().toLowerCase();
                     const stProd = String(st.productName || st.product || '').trim().toLowerCase();
                     const stBrand = String(st.brand || '').trim().toLowerCase();
@@ -14088,7 +14094,7 @@ export const generatePurchaseDealReportPDF = async (deals = [], filters = {}, da
                         return prodMatches && brandMatches;
                     }
                     return false;
-                }) || (targetInv ? stList.find(st => {
+                }) || (!targetLc && targetInv ? stList.find(st => {
                     const stInv = String(st.invoiceNo || '').trim().toLowerCase();
                     const stProd = String(st.productName || st.product || '').trim().toLowerCase();
                     const stBrand = String(st.brand || '').trim().toLowerCase();
@@ -14688,6 +14694,7 @@ export const generateDealReceiveReportPDF = async (records = [], filters = {}, d
             const recInvoice = String(r.invoiceNo || '').trim().toLowerCase();
             const recProduct = String(r.product || r.productName || deal?.productName || '').trim().toLowerCase();
             const recBrand = String(r.brand || deal?.brand || '').trim().toLowerCase();
+            const recSupplier = String(r.supplier || r.supplierName || deal?.supplierName || '').trim().toLowerCase();
             const targetTruck = String(r.truckNo || '').trim().toLowerCase();
 
             const matchedCog = (cogList || []).find(cog => {
@@ -14700,7 +14707,12 @@ export const generateDealReceiveReportPDF = async (records = [], filters = {}, d
             }) || (recInvoice ? (cogList || []).find(cog => {
                 const cogInv = String(cog.invoiceNo || '').trim().toLowerCase();
                 const cogProd = String(cog.product || '').trim().toLowerCase();
-                return cogInv && cogInv === recInvoice && (!recProduct || !cogProd || recProduct === cogProd);
+                const cogBrand = String(cog.brand || '').trim().toLowerCase();
+                const cogSupp = String(cog.supplier || cog.supplierName || '').trim().toLowerCase();
+                return cogInv && cogInv === recInvoice &&
+                    (!recProduct || !cogProd || recProduct === cogProd) &&
+                    (!recBrand || !cogBrand || recBrand === cogBrand) &&
+                    (!recSupplier || !cogSupp || recSupplier === cogSupp);
             }) : null);
 
             const baseLcNo = (matchedCog && matchedCog.lcNo) || r.lcNo || r.lcNumber || r.lc || deal?.lcNo || deal?.lcNumber || deal?.lc || '';
@@ -14714,8 +14726,8 @@ export const generateDealReceiveReportPDF = async (records = [], filters = {}, d
                 const targetBrand = String(matchedCog?.brand || recBrand || '').trim().toLowerCase();
 
                 matchedStock = stList.find(st => {
-                    if (cogIdStr && st.matchedCogId && String(st.matchedCogId) === cogIdStr) return true;
                     const stLc = String(st.lcNo || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+                    if (cogIdStr && st.matchedCogId && String(st.matchedCogId) === cogIdStr && (!targetLc || !stLc || targetLc === stLc)) return true;
                     const stInv = String(st.invoiceNo || '').trim().toLowerCase();
                     const stProd = String(st.productName || st.product || '').trim().toLowerCase();
                     const stBrand = String(st.brand || '').trim().toLowerCase();
@@ -14728,7 +14740,7 @@ export const generateDealReceiveReportPDF = async (records = [], filters = {}, d
                         return prodMatches && brandMatches;
                     }
                     return false;
-                }) || (targetInv ? stList.find(st => {
+                }) || (!targetLc && targetInv ? stList.find(st => {
                     const stInv = String(st.invoiceNo || '').trim().toLowerCase();
                     const stProd = String(st.productName || st.product || '').trim().toLowerCase();
                     const stBrand = String(st.brand || '').trim().toLowerCase();

@@ -34,6 +34,13 @@ const formatRequestedBy = (requestedBy, requestedByUsername, employeesMap = {}) 
     return name || username || '-';
 };
 
+const normalizeLcKey = (val) => String(val || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+const isSameLc = (a, b) => {
+    const na = normalizeLcKey(a);
+    const nb = normalizeLcKey(b);
+    return Boolean(na && nb && na === nb);
+};
+
 export const getLCReceiveGroupKey = (item) => {
     if (!item) return '';
     const date = (item.date || '').split('T')[0];
@@ -63,17 +70,22 @@ const ViewDetailsModal = ({ data, costOfGoods = [], employeesMap = {}, onClose }
     const uniqueEntriesMap = data.entries.reduce((acc, item) => {
         const key = `${item.productName}-${item.brand}-${item.truckNo}-${item.unit}-${item.invoiceNo || ''}`;
         if (!acc[key]) {
-            const matchedCog = (costOfGoods || []).find(cog => {
-                const lcMatch = String(cog.lcNo || '').trim().toLowerCase() === String(data.lcNo || '').trim().toLowerCase();
-                const invoiceMatch = String(cog.invoiceNo || '').trim().toLowerCase() === String(item.invoiceNo || '').trim().toLowerCase();
+            const itemLc = item.lcNo || data.lcNo || '';
+            const itemCogId = String(item.matchedCogId || '').trim();
+            const itemInv = String(item.invoiceNo || '').trim().toLowerCase();
+            const matchedCog = (itemCogId && (costOfGoods || []).find(cog =>
+                String(cog._id) === itemCogId && (!itemLc || !cog.lcNo || isSameLc(cog.lcNo, itemLc))
+            )) || (itemInv && itemLc ? (costOfGoods || []).find(cog => {
+                const lcMatch = isSameLc(cog.lcNo, itemLc);
+                const invoiceMatch = String(cog.invoiceNo || '').trim().toLowerCase() === itemInv;
                 const productMatch = !item.productName || !cog.product || String(cog.product).trim().toLowerCase() === String(item.productName).trim().toLowerCase();
                 const brandMatch = !item.brand || !cog.brand || String(cog.brand).trim().toLowerCase() === String(item.brand).trim().toLowerCase();
                 return lcMatch && invoiceMatch && productMatch && brandMatch;
-            }) || (costOfGoods || []).find(cog => {
-                const lcMatch = String(cog.lcNo || '').trim().toLowerCase() === String(data.lcNo || '').trim().toLowerCase();
-                const invoiceMatch = String(cog.invoiceNo || '').trim().toLowerCase() === String(item.invoiceNo || '').trim().toLowerCase();
+            }) : null) || (itemInv && itemLc ? (costOfGoods || []).find(cog => {
+                const lcMatch = isSameLc(cog.lcNo, itemLc);
+                const invoiceMatch = String(cog.invoiceNo || '').trim().toLowerCase() === itemInv;
                 return lcMatch && invoiceMatch;
-            });
+            }) : null);
             const invQty = item.invoiceQty !== undefined && item.invoiceQty !== null && item.invoiceQty !== '' ? (parseFloat(item.invoiceQty) || 0) : (matchedCog ? (parseFloat(matchedCog.quantity) || 0) : 0);
             const costing = matchedCog ? getCogCostingDetails(matchedCog) : null;
             const currentPrice = costing?.price ? parseFloat(costing.price) : (parseFloat(item.purchasedPrice) || 0);
@@ -1646,59 +1658,59 @@ function LCReceive({
                     entry.invoiceQty = '';
                     entry.matchedCogId = '';
                 } else {
-                    let matchedCog = selectedInvoiceObj?.cog || null;
+                    let matchedCog = (selectedInvoiceObj?.cog && (!prev.lcNo || !selectedInvoiceObj.cog.lcNo || isSameLc(selectedInvoiceObj.cog.lcNo, prev.lcNo)))
+                        ? selectedInvoiceObj.cog
+                        : null;
                     if (!matchedCog) {
                         const targetInv = String(value).trim().toLowerCase();
-                        const targetLc = String(prev.lcNo || '').trim().toLowerCase();
-                        const targetProd = String(product.productName || '').trim().toLowerCase();
+                        const targetLc = String(prev.lcNo || '').trim();
+                        const targetProd = resolveProductName(product.productName || '').trim().toLowerCase();
                         const targetBrand = String(entry.brand || '').trim().toLowerCase();
+                        const invCogs = costOfGoods.filter(cog => String(cog.invoiceNo || '').trim().toLowerCase() === targetInv);
+                        const distinctLcs = new Set(invCogs.map(c => normalizeLcKey(c.lcNo)).filter(Boolean));
+                        const canMatchCog = (cog) => targetLc ? isSameLc(cog.lcNo, targetLc) : distinctLcs.size <= 1;
 
                         // 1. Match LC + Invoice + Product + Brand
-                        matchedCog = costOfGoods.find(cog => {
-                            const lcMatch = !targetLc || String(cog.lcNo || '').trim().toLowerCase() === targetLc;
-                            const invMatch = String(cog.invoiceNo || '').trim().toLowerCase() === targetInv;
-                            const prodMatch = !targetProd || !cog.product || String(cog.product).trim().toLowerCase() === targetProd;
+                        matchedCog = invCogs.find(cog => {
+                            if (!canMatchCog(cog)) return false;
+                            const cogProd = resolveProductName(cog.product || '').trim().toLowerCase();
+                            const prodMatch = !targetProd || !cogProd || cogProd === targetProd;
                             const brandMatch = !targetBrand || !cog.brand || String(cog.brand).trim().toLowerCase() === targetBrand;
-                            return lcMatch && invMatch && prodMatch && brandMatch;
+                            return prodMatch && brandMatch;
                         });
 
                         // 2. Match LC + Invoice + Product
                         if (!matchedCog) {
-                            matchedCog = costOfGoods.find(cog => {
-                                const lcMatch = !targetLc || String(cog.lcNo || '').trim().toLowerCase() === targetLc;
-                                const invMatch = String(cog.invoiceNo || '').trim().toLowerCase() === targetInv;
-                                const prodMatch = !targetProd || !cog.product || String(cog.product).trim().toLowerCase() === targetProd;
-                                return lcMatch && invMatch && prodMatch;
+                            matchedCog = invCogs.find(cog => {
+                                if (!canMatchCog(cog)) return false;
+                                const cogProd = resolveProductName(cog.product || '').trim().toLowerCase();
+                                const prodMatch = !targetProd || !cogProd || cogProd === targetProd;
+                                return prodMatch;
                             });
                         }
 
                         // 3. Match LC + Invoice + Brand
                         if (!matchedCog && targetBrand) {
-                            matchedCog = costOfGoods.find(cog => {
-                                const lcMatch = !targetLc || String(cog.lcNo || '').trim().toLowerCase() === targetLc;
-                                const invMatch = String(cog.invoiceNo || '').trim().toLowerCase() === targetInv;
+                            matchedCog = invCogs.find(cog => {
+                                if (!canMatchCog(cog)) return false;
                                 const brandMatch = String(cog.brand || '').trim().toLowerCase() === targetBrand;
-                                return lcMatch && invMatch && brandMatch;
+                                return brandMatch;
                             });
                         }
 
                         // 4. Match unassigned COG for this LC + Invoice
                         if (!matchedCog) {
                             const usedCogIds = new Set();
-                            product.brandEntries.forEach((otherE, oIdx) => {
-                                if (oIdx !== bIndex && otherE.invoiceNo === value && otherE.matchedCogId) {
-                                    usedCogIds.add(otherE.matchedCogId);
-                                }
+                            prev.productEntries.forEach((otherP) => {
+                                (otherP.brandEntries || []).forEach((otherE) => {
+                                    if (otherE !== entry && otherE.invoiceNo === value && otherE.matchedCogId) {
+                                        usedCogIds.add(otherE.matchedCogId);
+                                    }
+                                });
                             });
-                            matchedCog = costOfGoods.find(cog => {
-                                const lcMatch = !targetLc || String(cog.lcNo || '').trim().toLowerCase() === targetLc;
-                                const invMatch = String(cog.invoiceNo || '').trim().toLowerCase() === targetInv;
-                                return lcMatch && invMatch && !usedCogIds.has(cog._id);
-                            }) || costOfGoods.find(cog => {
-                                const lcMatch = !targetLc || String(cog.lcNo || '').trim().toLowerCase() === targetLc;
-                                const invMatch = String(cog.invoiceNo || '').trim().toLowerCase() === targetInv;
-                                return lcMatch && invMatch;
-                            });
+                            matchedCog = invCogs.find(cog => {
+                                return canMatchCog(cog) && !usedCogIds.has(cog._id);
+                            }) || invCogs.find(cog => canMatchCog(cog));
                         }
                     }
 
@@ -1750,21 +1762,23 @@ function LCReceive({
                 // If this entry has an invoiceNo, lookup the exact COG record matching this brand for the invoice!
                 if (entry.invoiceNo) {
                     const targetInv = String(entry.invoiceNo).trim().toLowerCase();
-                    const targetLc = String(prev.lcNo || '').trim().toLowerCase();
+                    const targetLc = String(prev.lcNo || '').trim();
                     const targetBrand = String(value || '').trim().toLowerCase();
-                    const targetProd = String(product.productName || '').trim().toLowerCase();
+                    const targetProd = resolveProductName(product.productName || '').trim().toLowerCase();
+                    const invCogs = costOfGoods.filter(cog => String(cog.invoiceNo || '').trim().toLowerCase() === targetInv);
+                    const distinctLcs = new Set(invCogs.map(c => normalizeLcKey(c.lcNo)).filter(Boolean));
+                    const canMatchCog = (cog) => targetLc ? isSameLc(cog.lcNo, targetLc) : distinctLcs.size <= 1;
 
-                    const matchedCog = costOfGoods.find(cog => {
-                        const lcMatch = !targetLc || String(cog.lcNo || '').trim().toLowerCase() === targetLc;
-                        const invMatch = String(cog.invoiceNo || '').trim().toLowerCase() === targetInv;
+                    const matchedCog = invCogs.find(cog => {
+                        if (!canMatchCog(cog)) return false;
                         const brandMatch = String(cog.brand || '').trim().toLowerCase() === targetBrand;
-                        const prodMatch = !targetProd || !cog.product || String(cog.product).trim().toLowerCase() === targetProd;
-                        return lcMatch && invMatch && brandMatch && prodMatch;
-                    }) || costOfGoods.find(cog => {
-                        const lcMatch = !targetLc || String(cog.lcNo || '').trim().toLowerCase() === targetLc;
-                        const invMatch = String(cog.invoiceNo || '').trim().toLowerCase() === targetInv;
+                        const cogProd = resolveProductName(cog.product || '').trim().toLowerCase();
+                        const prodMatch = !targetProd || !cogProd || cogProd === targetProd;
+                        return brandMatch && prodMatch;
+                    }) || invCogs.find(cog => {
+                        if (!canMatchCog(cog)) return false;
                         const brandMatch = String(cog.brand || '').trim().toLowerCase() === targetBrand;
-                        return lcMatch && invMatch && brandMatch;
+                        return brandMatch;
                     });
 
                     if (matchedCog) {
@@ -2091,6 +2105,11 @@ function LCReceive({
                                     inHouseQuantity: ''
                                 }]
                             }];
+                        } else if (!isSameLc(prev.lcNo, value)) {
+                            newData.productEntries = (newData.productEntries || []).map(p => ({
+                                ...p,
+                                brandEntries: (p.brandEntries || []).map(be => ({ ...be, matchedCogId: '' }))
+                            }));
                         }
                     }
                 }
@@ -2493,17 +2512,24 @@ function LCReceive({
                     productName: resolveProductName(pName),
                     truckNo: prodEntries[0]?.truckNo || '',
                     brandEntries: prodEntries.map(e => {
-                        const matchedCog = (costOfGoods || []).find(cog => {
-                            const lcMatch = String(cog.lcNo || '').trim().toLowerCase() === String(record.lcNo || '').trim().toLowerCase();
-                            const invoiceMatch = String(cog.invoiceNo || '').trim().toLowerCase() === String(e.invoiceNo || '').trim().toLowerCase();
-                            const prodMatch = !pName || !cog.product || String(cog.product).trim().toLowerCase() === String(pName).trim().toLowerCase();
+                        const entryLc = e.lcNo || record.lcNo || '';
+                        const eCogId = String(e.matchedCogId || '').trim();
+                        const eInv = String(e.invoiceNo || '').trim().toLowerCase();
+                        const recProd = resolveProductName(pName || '').trim().toLowerCase();
+                        const matchedCog = (eCogId && (costOfGoods || []).find(cog =>
+                            String(cog._id) === eCogId && (!entryLc || !cog.lcNo || isSameLc(cog.lcNo, entryLc))
+                        )) || (eInv && entryLc ? (costOfGoods || []).find(cog => {
+                            const lcMatch = isSameLc(cog.lcNo, entryLc);
+                            const invoiceMatch = String(cog.invoiceNo || '').trim().toLowerCase() === eInv;
+                            const cogProd = resolveProductName(cog.product || '').trim().toLowerCase();
+                            const prodMatch = !recProd || !cogProd || cogProd === recProd;
                             const brandMatch = !e.brand || !cog.brand || String(cog.brand).trim().toLowerCase() === String(e.brand).trim().toLowerCase();
                             return lcMatch && invoiceMatch && prodMatch && brandMatch;
-                        }) || (costOfGoods || []).find(cog => {
-                            const lcMatch = String(cog.lcNo || '').trim().toLowerCase() === String(record.lcNo || '').trim().toLowerCase();
-                            const invoiceMatch = String(cog.invoiceNo || '').trim().toLowerCase() === String(e.invoiceNo || '').trim().toLowerCase();
+                        }) : null) || (eInv && entryLc ? (costOfGoods || []).find(cog => {
+                            const lcMatch = isSameLc(cog.lcNo, entryLc);
+                            const invoiceMatch = String(cog.invoiceNo || '').trim().toLowerCase() === eInv;
                             return lcMatch && invoiceMatch;
-                        });
+                        }) : null);
                         const invQty = e.invoiceQty !== undefined && e.invoiceQty !== '' ? e.invoiceQty : (matchedCog ? (parseFloat(matchedCog.quantity) || '') : '');
                         const costing = matchedCog ? getCogCostingDetails(matchedCog) : null;
                         const priceVal = costing?.price ? costing.price : (e.purchasedPrice || '');
@@ -2580,17 +2606,24 @@ function LCReceive({
                     productName: resolveProductName(record.productName),
                     truckNo: record.truckNo,
                     brandEntries: [(() => {
-                        const matchedCog = (costOfGoods || []).find(cog => {
-                            const lcMatch = String(cog.lcNo || '').trim().toLowerCase() === String(record.lcNo || '').trim().toLowerCase();
-                            const invoiceMatch = String(cog.invoiceNo || '').trim().toLowerCase() === String(record.invoiceNo || '').trim().toLowerCase();
-                            const prodMatch = !record.productName || !cog.product || String(cog.product).trim().toLowerCase() === String(record.productName).trim().toLowerCase();
+                        const recLc = record.lcNo || '';
+                        const recCogId = String(record.matchedCogId || '').trim();
+                        const recInv = String(record.invoiceNo || '').trim().toLowerCase();
+                        const recProd = resolveProductName(record.productName || '').trim().toLowerCase();
+                        const matchedCog = (recCogId && (costOfGoods || []).find(cog =>
+                            String(cog._id) === recCogId && (!recLc || !cog.lcNo || isSameLc(cog.lcNo, recLc))
+                        )) || (recInv && recLc ? (costOfGoods || []).find(cog => {
+                            const lcMatch = isSameLc(cog.lcNo, recLc);
+                            const invoiceMatch = String(cog.invoiceNo || '').trim().toLowerCase() === recInv;
+                            const cogProd = resolveProductName(cog.product || '').trim().toLowerCase();
+                            const prodMatch = !recProd || !cogProd || cogProd === recProd;
                             const brandMatch = !record.brand || !cog.brand || String(cog.brand).trim().toLowerCase() === String(record.brand).trim().toLowerCase();
                             return lcMatch && invoiceMatch && prodMatch && brandMatch;
-                        }) || (costOfGoods || []).find(cog => {
-                            const lcMatch = String(cog.lcNo || '').trim().toLowerCase() === String(record.lcNo || '').trim().toLowerCase();
-                            const invoiceMatch = String(cog.invoiceNo || '').trim().toLowerCase() === String(record.invoiceNo || '').trim().toLowerCase();
+                        }) : null) || (recInv && recLc ? (costOfGoods || []).find(cog => {
+                            const lcMatch = isSameLc(cog.lcNo, recLc);
+                            const invoiceMatch = String(cog.invoiceNo || '').trim().toLowerCase() === recInv;
                             return lcMatch && invoiceMatch;
-                        });
+                        }) : null);
                         const costing = matchedCog ? getCogCostingDetails(matchedCog) : null;
                         const priceVal = costing?.price ? costing.price : (record.purchasedPrice || '');
                         const invQty = record.invoiceQty !== undefined && record.invoiceQty !== '' ? record.invoiceQty : (matchedCog ? (parseFloat(matchedCog.quantity) || '') : '');
@@ -2609,7 +2642,7 @@ function LCReceive({
                             inHousePacket: record.inHousePacket,
                             inHouseQuantity: record.inHouseQuantity,
                             invoiceQty: invQty,
-                            matchedCogId: record.matchedCogId || matchedCog?._id || ''
+                            matchedCogId: matchedCog?._id || ''
                         };
                     })()]
                 }]
@@ -3147,14 +3180,9 @@ function LCReceive({
 
     const getFilteredInvoices = (input, currentProductName = '', currentEntryInvoice = '') => {
         if (!stockFormData.lcNo) return [];
-        const cleanLc = String(stockFormData.lcNo || '').trim().toLowerCase();
-        const lcDigits = cleanLc.replace(/\D/g, '');
-        const matched = costOfGoods.filter(cog => {
-            const cogLc = String(cog.lcNo || '').trim().toLowerCase();
-            return cogLc === cleanLc || (lcDigits && cogLc.replace(/\D/g, '') === lcDigits);
-        });
+        const matched = costOfGoods.filter(cog => isSameLc(cog.lcNo, stockFormData.lcNo));
 
-        // Collect all invoices that have already been received for this LC
+        // Collect all invoices that have already been received for THIS LC only
         const editingIds = new Set(
             (stockFormData.originalIds || [editingId])
                 .filter(Boolean)
@@ -3167,22 +3195,22 @@ function LCReceive({
             : (stockRecords || []);
 
         allStocks.forEach(st => {
+            if (isPurchaseReceiveItem(st)) return;
             const stId = String(st._id || st.id || '');
             if (editingIds.has(stId)) return;
+            if ((st.status || '').toLowerCase() === 'rejected') return;
 
-            const stLc = String(st.lcNo || '').trim().toLowerCase();
-            const stDigits = stLc.replace(/\D/g, '');
-            const isLcMatch = !cleanLc || !stLc || stLc === cleanLc || (lcDigits && stDigits && lcDigits === stDigits);
-            if (!isLcMatch) return;
-
-            if (st.invoiceNo) {
+            const stLc = String(st.lcNo || '').trim();
+            if (stLc && isSameLc(stLc, stockFormData.lcNo) && st.invoiceNo) {
                 receivedInvoices.add(String(st.invoiceNo).trim().toLowerCase());
             }
             if (Array.isArray(st.entries)) {
                 st.entries.forEach(e => {
                     const eId = String(e._id || e.id || '');
                     if (editingIds.has(eId)) return;
-                    if (e.invoiceNo) {
+                    if ((e.status || '').toLowerCase() === 'rejected') return;
+                    const eLc = String(e.lcNo || st.lcNo || '').trim();
+                    if (eLc && isSameLc(eLc, stockFormData.lcNo) && e.invoiceNo) {
                         receivedInvoices.add(String(e.invoiceNo).trim().toLowerCase());
                     }
                 });
@@ -3527,13 +3555,24 @@ function LCReceive({
                 if (Array.isArray(costOfGoods) && costOfGoods.length > 0) {
                     const itemCogId = String(item.matchedCogId || '').trim();
                     const itemInv = String(item.invoiceNo || '').trim().toLowerCase();
-                    const entryLc = String(entry.lcNo || item.lcNo || '').trim().toLowerCase();
+                    const entryLc = String(entry.lcNo || item.lcNo || '').trim();
+                    const itemProd = resolveProductName(item.productName || '').trim().toLowerCase();
+                    const itemBrand = String(item.brand || '').trim().toLowerCase();
+
                     const matchedCog =
-                        (itemCogId && costOfGoods.find(c => String(c._id) === itemCogId)) ||
-                        (itemInv && costOfGoods.find(c =>
+                        (itemCogId && costOfGoods.find(c =>
+                            String(c._id) === itemCogId && (!entryLc || !c.lcNo || isSameLc(c.lcNo, entryLc))
+                        )) ||
+                        (itemInv && entryLc ? costOfGoods.find(c =>
+                            isSameLc(c.lcNo, entryLc) &&
                             String(c.invoiceNo || '').trim().toLowerCase() === itemInv &&
-                            (!entryLc || !c.lcNo || String(c.lcNo).trim().toLowerCase() === entryLc)
-                        ));
+                            (!itemProd || !c.product || resolveProductName(c.product).trim().toLowerCase() === itemProd) &&
+                            (!itemBrand || !c.brand || String(c.brand).trim().toLowerCase() === itemBrand)
+                        ) : null) ||
+                        (itemInv && entryLc ? costOfGoods.find(c =>
+                            isSameLc(c.lcNo, entryLc) &&
+                            String(c.invoiceNo || '').trim().toLowerCase() === itemInv
+                        ) : null);
                     const cogTruck = String(matchedCog?.truckNo || '').trim();
                     if (cogTruck.length >= 4 && !/^\d{1,3}$/.test(cogTruck)) return cogTruck;
                 }
