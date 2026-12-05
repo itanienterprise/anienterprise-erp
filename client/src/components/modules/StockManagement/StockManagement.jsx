@@ -4673,7 +4673,7 @@ const StockManagement = ({
                                                         });
 
                                                         return (
-                                                            <tr key={`${whItem.warehouseName}_${group.productName || gIdx}`} className="hover:bg-gray-50/30 transition-colors group">
+                                                            <tr key={`${whItem.warehouseName}_${group.productName || gIdx}`} className="group">
                                                                 <td className="px-6 py-4 align-top">
                                                                     <div className="text-sm font-semibold text-gray-900 mt-1 whitespace-nowrap">{group.productName}</div>
                                                                 </td>
