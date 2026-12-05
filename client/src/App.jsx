@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useDeferredValue } from 'react';
+import { flushSync } from 'react-dom';
 import axios from './utils/api';
 import {
   MenuIcon, SearchIcon, HomeIcon, UsersIcon, UserIcon, AnchorIcon,
@@ -153,6 +154,58 @@ function App() {
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, []);
+
+  const themeTransitionTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (themeTransitionTimerRef.current) {
+        clearTimeout(themeTransitionTimerRef.current);
+      }
+    };
+  }, []);
+
+  /**
+   * Smoothly cross-fades between Light and Dark mode using View Transitions API,
+   * with a CSS color transition fallback for older browsers.
+   */
+  const toggleTheme = () => {
+    const nextDarkMode = !darkMode;
+    if (typeof document === 'undefined' || typeof window === 'undefined') {
+      setDarkMode(nextDarkMode);
+      return;
+    }
+
+    const root = document.documentElement;
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+
+    if (!reducedMotion && typeof document.startViewTransition === 'function') {
+      try {
+        document.startViewTransition(() => {
+          flushSync(() => {
+            setDarkMode(nextDarkMode);
+          });
+          root.classList.toggle('dark', nextDarkMode);
+        });
+        return;
+      } catch {
+        // Fall through to CSS class fade transition
+      }
+    }
+
+    if (themeTransitionTimerRef.current) {
+      clearTimeout(themeTransitionTimerRef.current);
+    }
+    if (!reducedMotion) {
+      root.classList.add('theme-transitioning');
+    }
+    setDarkMode(nextDarkMode);
+    if (!reducedMotion) {
+      themeTransitionTimerRef.current = setTimeout(() => {
+        root.classList.remove('theme-transitioning');
+      }, 660);
+    }
+  };
   const [showNotifications, setShowNotifications] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [allModuleNotifications, setAllModuleNotifications] = useState([]);
@@ -3689,16 +3742,16 @@ function App() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setDarkMode(prev => !prev)}
+                    onClick={toggleTheme}
                     className="theme-toggle-btn inline-flex items-center justify-center w-6 h-6 rounded-full border border-gray-200 bg-white text-gray-700 hover:bg-gray-100 hover:text-gray-900 shadow-sm transition-all duration-200 cursor-pointer flex-shrink-0"
                     title={darkMode ? 'Switch to Light Mode (Day)' : 'Switch to Dark Mode (Night)'}
                     aria-label={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
                     aria-pressed={darkMode}
                   >
                     {darkMode ? (
-                      <SunIcon className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                      <SunIcon key="sun" className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
                     ) : (
-                      <MoonIcon className="w-3.5 h-3.5 text-indigo-600 flex-shrink-0" />
+                      <MoonIcon key="moon" className="w-3.5 h-3.5 text-indigo-600 flex-shrink-0" />
                     )}
                   </button>
                 </div>

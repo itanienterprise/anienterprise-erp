@@ -1,91 +1,91 @@
 /* ============================================================================
-   ANI Enterprise ERP — Light Mode Neumorphism Stylesheet
+   ANI Enterprise ERP — Pure White Light Mode Neumorphism Stylesheet
    Strictly scoped under `html:not(.dark)` so Dark Mode remains untouched and
    Light Mode neumorphism can be cleanly toggled/reverted in one import.
    ============================================================================ */
 
-/* 1. Soft Neumorphic Light Canvas */
+/* 1. Pure Crisp White Canvas */
 html:not(.dark),
 html:not(.dark) body,
 html:not(.dark) #root,
 html:not(.dark) main,
 html:not(.dark) .attendance-module {
-  background-color: #edf1f7;
+  background-color: #fafafa;
 }
 
 /* 2. Top Navbar & Sidebar */
 html:not(.dark) header {
-  background: linear-gradient(180deg, #f4f7fc 0%, #eaeef5 100%);
-  border-color: rgba(255, 255, 255, 0.75);
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.05);
   box-shadow:
-    0 6px 18px rgba(163, 177, 198, 0.38),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    0 2px 6px rgba(0, 0, 0, 0.04),
+    inset 0 1px 0 #ffffff !important;
 }
 
 html:not(.dark) .erp-brand-plaque {
   padding: 5px 16px;
   border-radius: 14px;
-  background: linear-gradient(145deg, #f6f9fe 0%, #e7ecf5 100%);
-  border: 1px solid rgba(255, 255, 255, 0.85);
+  background: linear-gradient(145deg, #ffffff 0%, #f8f8f9 100%);
+  border: 1px solid rgba(0, 0, 0, 0.045);
   box-shadow:
-    4px 4px 10px #c9d2e1,
+    4px 4px 10px rgba(0, 0, 0, 0.055),
     -4px -4px 10px #ffffff,
-    inset 1px 1px 0 rgba(255, 255, 255, 0.95);
+    inset 1px 1px 0 #ffffff;
 }
 
 html:not(.dark) header h1.bg-clip-text {
   filter:
-    drop-shadow(1px 2px 2px rgba(37, 99, 235, 0.18)) drop-shadow(-1px -1px 0 rgba(255, 255, 255, 0.85));
+    drop-shadow(1px 2px 2px rgba(37, 99, 235, 0.14)) drop-shadow(-1px -1px 0 #ffffff);
 }
 
 html:not(.dark) header h1:not(.bg-clip-text) {
   text-shadow:
-    1px 2px 3px rgba(37, 99, 235, 0.22),
-    -1px -1px 1px rgba(255, 255, 255, 0.9);
+    1px 2px 3px rgba(37, 99, 235, 0.18),
+    -1px -1px 1px #ffffff;
 }
 
 html:not(.dark) aside {
-  background: linear-gradient(180deg, #f2f5fa 0%, #e9edf4 100%);
-  border-color: rgba(255, 255, 255, 0.75);
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.05);
   box-shadow:
-    6px 0 20px rgba(163, 177, 198, 0.35),
-    inset -1px 0 0 rgba(255, 255, 255, 0.85);
+    2px 0 6px rgba(0, 0, 0, 0.04),
+    inset -1px 0 0 #ffffff !important;
 }
 
-html:not(.dark) aside>div:first-child {
-  background: linear-gradient(145deg, #f5f8fd 0%, #ebeff7 100%);
-  border-color: rgba(203, 213, 225, 0.55);
-  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.85);
+html:not(.dark) aside > div:first-child {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.05);
+  box-shadow: inset 0 -1px 0 #ffffff;
 }
 
 html:not(.dark) .theme-toggle-btn,
 html:not(.dark) header button[aria-label="Notifications"],
-html:not(.dark) header>div:first-child button {
-  background: linear-gradient(145deg, #f5f8fd 0%, #e5ebf4 100%);
-  border: 1px solid rgba(255, 255, 255, 0.85);
+html:not(.dark) header > div:first-child button {
+  background: linear-gradient(145deg, #ffffff 0%, #f7f7f8 100%);
+  border: 1px solid rgba(0, 0, 0, 0.045);
   box-shadow:
-    4px 4px 10px #c9d2e1,
+    4px 4px 10px rgba(0, 0, 0, 0.06),
     -4px -4px 10px #ffffff,
-    inset 1px 1px 0 rgba(255, 255, 255, 0.9);
+    inset 1px 1px 0 #ffffff;
 }
 
 html:not(.dark) .theme-toggle-btn:hover,
 html:not(.dark) header button[aria-label="Notifications"]:hover,
-html:not(.dark) header>div:first-child button:hover {
-  background: linear-gradient(145deg, #f8faff 0%, #e9eef7 100%);
+html:not(.dark) header > div:first-child button:hover {
+  background: #ffffff;
   box-shadow:
-    5px 5px 12px #c2ccdd,
+    5px 5px 12px rgba(0, 0, 0, 0.075),
     -5px -5px 12px #ffffff,
-    inset 1px 1px 0 rgba(255, 255, 255, 0.95);
+    inset 1px 1px 0 #ffffff;
 }
 
 html:not(.dark) .theme-toggle-btn:active,
 html:not(.dark) header button[aria-label="Notifications"]:active,
 html:not(.dark) header button[aria-label="Notifications"].bg-gray-100,
-html:not(.dark) header>div:first-child button:active {
-  background: linear-gradient(145deg, #e5ebf4 0%, #f3f6fc 100%);
+html:not(.dark) header > div:first-child button:active {
+  background: linear-gradient(145deg, #f3f3f4 0%, #ffffff 100%);
   box-shadow:
-    inset 3px 3px 7px #c7d0df,
+    inset 3px 3px 7px rgba(0, 0, 0, 0.07),
     inset -3px -3px 7px #ffffff;
 }
 
@@ -96,47 +96,47 @@ html:not(.dark) aside nav button {
 }
 
 html:not(.dark) aside nav button:not(.bg-blue-50):not(.bg-blue-50\/50):hover {
-  background: linear-gradient(145deg, #f5f8fd 0%, #e7ecf5 100%);
-  border-color: rgba(255, 255, 255, 0.8);
+  background: linear-gradient(145deg, #ffffff 0%, #f8f8f9 100%);
+  border-color: rgba(0, 0, 0, 0.04);
   box-shadow:
-    3px 3px 8px #cdd5e3,
+    3px 3px 8px rgba(0, 0, 0, 0.05),
     -3px -3px 8px #ffffff,
-    inset 1px 1px 0 rgba(255, 255, 255, 0.85);
+    inset 1px 1px 0 #ffffff;
 }
 
 html:not(.dark) aside nav button.bg-blue-50 {
-  background: linear-gradient(145deg, #f2f7ff 0%, #e1ecfd 100%);
-  border-color: rgba(255, 255, 255, 0.85);
+  background: linear-gradient(145deg, #ffffff 0%, #f5f8ff 100%);
+  border-color: rgba(37, 99, 235, 0.1);
   box-shadow:
-    4px 4px 10px #c5d0e3,
+    4px 4px 10px rgba(0, 0, 0, 0.06),
     -4px -4px 10px #ffffff,
-    inset 1px 1px 0 rgba(255, 255, 255, 0.9);
+    inset 1px 1px 0 #ffffff;
 }
 
 html:not(.dark) aside nav button.bg-blue-50\/50 {
-  background: linear-gradient(145deg, #e3ecfa 0%, #f1f6ff 100%);
-  border-color: rgba(255, 255, 255, 0.7);
+  background: linear-gradient(145deg, #f4f7ff 0%, #ffffff 100%);
+  border-color: rgba(37, 99, 235, 0.08);
   box-shadow:
-    inset 3px 3px 7px #c7d2e4,
+    inset 3px 3px 7px rgba(0, 0, 0, 0.055),
     inset -3px -3px 7px #ffffff;
 }
 
 html:not(.dark) aside nav button:active {
   box-shadow:
-    inset 3px 3px 7px #c9d2e1,
+    inset 3px 3px 7px rgba(0, 0, 0, 0.06),
     inset -3px -3px 7px #ffffff;
 }
 
-/* Hero Banners (keep existing gradient, add soft neumorphic shadow) */
+/* Hero Banners (keep existing gradient, add neutral soft neumorphic shadow) */
 html:not(.dark) .att-header,
 html:not(.dark) .mdm-header-banner {
   box-shadow:
-    8px 8px 18px rgba(163, 177, 198, 0.55),
-    -6px -6px 16px #ffffff,
+    7px 7px 18px rgba(0, 0, 0, 0.1),
+    -5px -5px 14px #ffffff,
     inset 1px 1px 0 rgba(255, 255, 255, 0.35);
 }
 
-/* 3. Cards, Panels, Stat Tiles, Mobile Cards & Form Containers */
+/* 3. Pure White Cards, Panels, Stat Tiles, Mobile Cards & Form Containers */
 html:not(.dark) .dash-card,
 html:not(.dark) .att-tabs,
 html:not(.dark) .att-card,
@@ -191,24 +191,23 @@ html:not(.dark) main .bg-white.rounded-xl.shadow-xs:not(button):not(input):not(s
 html:not(.dark) main .bg-white.rounded-xl.shadow-sm:not(button):not(input):not(select):not(textarea):not(.fixed):not(.absolute),
 html:not(.dark) main .bg-white.rounded-xl.shadow-md:not(button):not(input):not(select):not(textarea):not(.fixed):not(.absolute),
 html:not(.dark) main .bg-white.rounded-xl.shadow-lg:not(button):not(input):not(select):not(textarea):not(.fixed):not(.absolute) {
-  background: linear-gradient(145deg, #f5f8fd 0%, #eaeff7 100%);
-  border-color: rgba(255, 255, 255, 0.75);
+  background: linear-gradient(145deg, #ffffff 0%, #fafafa 100%);
+  border-color: rgba(0, 0, 0, 0.045);
   box-shadow:
-    7px 7px 16px #cbd3e2,
-    -6px -6px 14px #ffffff,
-    inset 1px 1px 0 rgba(255, 255, 255, 0.9);
+    6px 6px 16px rgba(0, 0, 0, 0.06),
+    -5px -5px 14px #ffffff,
+    inset 1px 1px 0 #ffffff;
 }
 
 @media (min-width: 768px) {
-
   html:not(.dark) .sale-mgmt-table-container,
   html:not(.dark) main .md\:bg-white.md\:rounded-2xl {
-    background: linear-gradient(145deg, #f5f8fd 0%, #eaeff7 100%);
-    border-color: rgba(255, 255, 255, 0.75);
+    background: linear-gradient(145deg, #ffffff 0%, #fafafa 100%);
+    border-color: rgba(0, 0, 0, 0.045);
     box-shadow:
-      7px 7px 16px #cbd3e2,
-      -6px -6px 14px #ffffff,
-      inset 1px 1px 0 rgba(255, 255, 255, 0.9);
+      6px 6px 16px rgba(0, 0, 0, 0.06),
+      -5px -5px 14px #ffffff,
+      inset 1px 1px 0 #ffffff;
   }
 }
 
@@ -219,42 +218,42 @@ html:not(.dark) main table .rounded-3xl {
   box-shadow: none;
 }
 
-/* Tinted semantic summary cards with soft light neumorphism */
+/* Tinted semantic summary cards on crisp white surface */
 html:not(.dark) .sale-mgmt-card-emerald,
 html:not(.dark) main .bg-emerald-50\/10.rounded-2xl {
-  background: linear-gradient(145deg, #eefbf5 0%, #e1f4ec 100%);
-  border-color: rgba(167, 243, 208, 0.7);
+  background: linear-gradient(145deg, #ffffff 0%, #f3fbf7 100%);
+  border-color: rgba(16, 185, 129, 0.16);
   box-shadow:
-    7px 7px 16px #c8d5df,
-    -6px -6px 14px #ffffff,
-    inset 1px 1px 0 rgba(255, 255, 255, 0.9);
+    6px 6px 16px rgba(0, 0, 0, 0.055),
+    -5px -5px 14px #ffffff,
+    inset 1px 1px 0 #ffffff;
 }
 
 html:not(.dark) .sale-mgmt-card-orange {
-  background: linear-gradient(145deg, #fff8ed 0%, #f9ecd8 100%);
-  border-color: rgba(253, 216, 173, 0.7);
+  background: linear-gradient(145deg, #ffffff 0%, #fffaf2 100%);
+  border-color: rgba(245, 158, 11, 0.18);
   box-shadow:
-    7px 7px 16px #d4cec6,
-    -6px -6px 14px #ffffff,
-    inset 1px 1px 0 rgba(255, 255, 255, 0.9);
+    6px 6px 16px rgba(0, 0, 0, 0.055),
+    -5px -5px 14px #ffffff,
+    inset 1px 1px 0 #ffffff;
 }
 
 html:not(.dark) .sale-mgmt-card-red {
-  background: linear-gradient(145deg, #fff1f2 0%, #f9e0e3 100%);
-  border-color: rgba(254, 205, 211, 0.7);
+  background: linear-gradient(145deg, #ffffff 0%, #fff5f6 100%);
+  border-color: rgba(239, 68, 68, 0.16);
   box-shadow:
-    7px 7px 16px #d8cdd0,
-    -6px -6px 14px #ffffff,
-    inset 1px 1px 0 rgba(255, 255, 255, 0.9);
+    6px 6px 16px rgba(0, 0, 0, 0.055),
+    -5px -5px 14px #ffffff,
+    inset 1px 1px 0 #ffffff;
 }
 
 html:not(.dark) main .bg-blue-50\/10.rounded-2xl {
-  background: linear-gradient(145deg, #f0f6ff 0%, #e2ecfb 100%);
-  border-color: rgba(191, 219, 254, 0.75);
+  background: linear-gradient(145deg, #ffffff 0%, #f5f9ff 100%);
+  border-color: rgba(59, 130, 246, 0.16);
   box-shadow:
-    7px 7px 16px #c6d1e3,
-    -6px -6px 14px #ffffff,
-    inset 1px 1px 0 rgba(255, 255, 255, 0.9);
+    6px 6px 16px rgba(0, 0, 0, 0.055),
+    -5px -5px 14px #ffffff,
+    inset 1px 1px 0 #ffffff;
 }
 
 /* Interactive Card Hover Lift */
@@ -269,9 +268,9 @@ html:not(.dark) .mobile-card:hover,
 html:not(.dark) main .bg-white.rounded-2xl.hover\:shadow-md:hover,
 html:not(.dark) main .bg-white.rounded-xl.hover\:shadow-md:hover {
   box-shadow:
-    9px 9px 20px #c2ccdd,
-    -7px -7px 16px #ffffff,
-    inset 1px 1px 0 rgba(255, 255, 255, 0.95);
+    8px 8px 20px rgba(0, 0, 0, 0.08),
+    -6px -6px 16px #ffffff,
+    inset 1px 1px 0 #ffffff;
 }
 
 /* Concave / Inset Wells & Selected Sub-Cards */
@@ -282,25 +281,24 @@ html:not(.dark) .att-leave-kv-box,
 html:not(.dark) .att-mlc-grid,
 html:not(.dark) .att-sync-tabs,
 html:not(.dark) .att-mobile-toggle-group {
-  background: linear-gradient(145deg, #e4e9f2 0%, #f3f6fc 100%);
-  border-color: rgba(255, 255, 255, 0.65);
+  background: linear-gradient(145deg, #f4f4f6 0%, #ffffff 100%);
+  border-color: rgba(0, 0, 0, 0.045);
   box-shadow:
-    inset 3px 3px 7px #c8d1e0,
+    inset 3px 3px 7px rgba(0, 0, 0, 0.06),
     inset -3px -3px 7px #ffffff;
 }
 
 html:not(.dark) .patty-cash-stat-icon-wrap {
   box-shadow:
-    inset 2px 2px 5px rgba(148, 163, 184, 0.38),
-    inset -2px -2px 5px rgba(255, 255, 255, 0.85);
+    inset 2px 2px 5px rgba(0, 0, 0, 0.06),
+    inset -2px -2px 5px #ffffff;
 }
 
 @media (max-width: 767px) {
-
   html:not(.dark) .att-tab:not(.active) .att-tab-icon-wrap,
   html:not(.dark) .mdm-nav-tab:not(.active) .mdm-tab-icon-wrap {
     box-shadow:
-      4px 4px 9px #cbd3e2,
+      4px 4px 9px rgba(0, 0, 0, 0.06),
       -4px -4px 9px #ffffff;
   }
 }
@@ -328,13 +326,13 @@ html:not(.dark) main button.bg-gray-50:not(.w-full):not(.text-white),
 html:not(.dark) main button.bg-gray-100:not(.w-full):not(.text-white),
 html:not(.dark) main button.bg-blue-50.rounded-xl:not(.w-full):not(.text-white),
 html:not(.dark) main button.bg-blue-50\/50.rounded-xl:not(.w-full):not(.text-white) {
-  background: linear-gradient(145deg, #f6f9fe 0%, #e7ecf5 100%) !important;
-  border-color: rgba(255, 255, 255, 0.85) !important;
-  color: #334155 !important;
+  background: linear-gradient(145deg, #ffffff 0%, #f8f8f9 100%) !important;
+  border-color: rgba(0, 0, 0, 0.05) !important;
+  color: #374151 !important;
   box-shadow:
-    4px 4px 9px #c9d2e1,
-    -4px -4px 9px #ffffff,
-    inset 1px 1px 0 rgba(255, 255, 255, 0.9) !important;
+    4px 4px 10px rgba(0, 0, 0, 0.055),
+    -4px -4px 10px #ffffff,
+    inset 1px 1px 0 #ffffff !important;
 }
 
 html:not(.dark) .sale-mgmt-btn-white:hover,
@@ -359,10 +357,10 @@ html:not(.dark) main button.bg-gray-50:not(.w-full):not(.text-white):hover,
 html:not(.dark) main button.bg-gray-100:not(.w-full):not(.text-white):hover,
 html:not(.dark) main button.bg-blue-50.rounded-xl:not(.w-full):not(.text-white):hover,
 html:not(.dark) main button.bg-blue-50\/50.rounded-xl:not(.w-full):not(.text-white):hover {
-  background: linear-gradient(145deg, #ffffff 0%, #ebeff7 100%) !important;
-  color: #0f172a !important;
+  background: #ffffff !important;
+  color: #111827 !important;
   box-shadow:
-    5px 5px 12px #c2ccdd,
+    5px 5px 12px rgba(0, 0, 0, 0.075),
     -5px -5px 12px #ffffff,
     inset 1px 1px 0 #ffffff !important;
 }
@@ -377,9 +375,9 @@ html:not(.dark) .att-btn-secondary:active,
 html:not(.dark) main button.bg-white:not(.w-full):not(.text-white):active,
 html:not(.dark) main button.bg-gray-50:not(.w-full):not(.text-white):active,
 html:not(.dark) main button.bg-gray-100:not(.w-full):not(.text-white):active {
-  background: linear-gradient(145deg, #e4eaf3 0%, #f3f6fc 100%) !important;
+  background: linear-gradient(145deg, #f3f3f4 0%, #ffffff 100%) !important;
   box-shadow:
-    inset 3px 3px 7px #c7d0df,
+    inset 3px 3px 7px rgba(0, 0, 0, 0.07),
     inset -3px -3px 7px #ffffff !important;
 }
 
@@ -403,10 +401,10 @@ html:not(.dark) main button.bg-blue-600,
 html:not(.dark) main button.from-blue-600,
 html:not(.dark) main button.bg-indigo-600 {
   box-shadow:
-    5px 5px 12px rgba(37, 99, 235, 0.28),
+    5px 5px 12px rgba(37, 99, 235, 0.24),
     -4px -4px 10px #ffffff,
     inset 1px 1px 0 rgba(255, 255, 255, 0.35),
-    inset -1px -1px 0 rgba(30, 58, 138, 0.25) !important;
+    inset -1px -1px 0 rgba(30, 58, 138, 0.22) !important;
 }
 
 html:not(.dark) .sale-mgmt-btn-blue:active,
@@ -428,8 +426,8 @@ html:not(.dark) main button.bg-blue-600:active,
 html:not(.dark) main button.from-blue-600:active,
 html:not(.dark) main button.bg-indigo-600:active {
   box-shadow:
-    inset 3px 3px 8px rgba(15, 23, 42, 0.35),
-    inset -2px -2px 6px rgba(255, 255, 255, 0.25) !important;
+    inset 3px 3px 8px rgba(15, 23, 42, 0.32),
+    inset -2px -2px 6px rgba(255, 255, 255, 0.22) !important;
 }
 
 html:not(.dark) .att-btn-success,
@@ -438,10 +436,10 @@ html:not(.dark) .patty-cash-emerald-btn,
 html:not(.dark) main button.bg-emerald-600,
 html:not(.dark) main button.from-emerald-600 {
   box-shadow:
-    5px 5px 12px rgba(5, 150, 105, 0.28),
+    5px 5px 12px rgba(5, 150, 105, 0.24),
     -4px -4px 10px #ffffff,
     inset 1px 1px 0 rgba(255, 255, 255, 0.32),
-    inset -1px -1px 0 rgba(6, 78, 59, 0.25) !important;
+    inset -1px -1px 0 rgba(6, 78, 59, 0.22) !important;
 }
 
 html:not(.dark) .att-btn-danger,
@@ -449,21 +447,20 @@ html:not(.dark) .att-btn-disconnect,
 html:not(.dark) main button.bg-red-600,
 html:not(.dark) main button.bg-rose-600 {
   box-shadow:
-    5px 5px 12px rgba(220, 38, 38, 0.28),
+    5px 5px 12px rgba(220, 38, 38, 0.24),
     -4px -4px 10px #ffffff,
     inset 1px 1px 0 rgba(255, 255, 255, 0.32),
-    inset -1px -1px 0 rgba(127, 29, 29, 0.25) !important;
+    inset -1px -1px 0 rgba(127, 29, 29, 0.22) !important;
 }
 
 /* Segmented Active Tab Pills */
 @media (min-width: 768px) {
-
   html:not(.dark) .att-tab.active,
   html:not(.dark) .mdm-nav-tab.active {
     background: linear-gradient(135deg, #1e40af 0%, #3b82f6 100%);
     color: #ffffff;
     box-shadow:
-      4px 4px 11px rgba(37, 99, 235, 0.32),
+      4px 4px 11px rgba(37, 99, 235, 0.28),
       -3px -3px 8px #ffffff,
       inset 1px 1px 0 rgba(255, 255, 255, 0.35);
   }
@@ -471,13 +468,13 @@ html:not(.dark) main button.bg-rose-600 {
 
 html:not(.dark) .att-sync-tab-btn.active,
 html:not(.dark) .att-toggle-btn.active {
-  background: linear-gradient(145deg, #f8faff 0%, #e9eef7 100%);
+  background: #ffffff;
   color: #1e40af;
-  border: 1px solid rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(0, 0, 0, 0.05);
   box-shadow:
-    4px 4px 9px #c9d2e1,
+    4px 4px 9px rgba(0, 0, 0, 0.055),
     -3px -3px 8px #ffffff,
-    inset 1px 1px 0 rgba(255, 255, 255, 0.9);
+    inset 1px 1px 0 #ffffff;
 }
 
 /* Keep table row-action icon buttons flat until hovered */
@@ -486,15 +483,14 @@ html:not(.dark) main table tbody td button:not([class*="bg-blue-6"]):not([class*
 }
 
 html:not(.dark) main table tbody td button:not([class*="bg-blue-6"]):not([class*="bg-emerald-6"]):not([class*="bg-red-6"]):not([class*="bg-rose-6"]):hover {
-  background: linear-gradient(145deg, #f6f9fe 0%, #e7ecf5 100%) !important;
+  background: #ffffff !important;
   box-shadow:
-    2px 2px 6px #cdd5e3,
+    2px 2px 6px rgba(0, 0, 0, 0.06),
     -2px -2px 5px #ffffff !important;
 }
 
 /* 5. Print Safety — Always print clean white with no shadows */
 @media print {
-
   html:not(.dark),
   html:not(.dark) body,
   html:not(.dark) #root,

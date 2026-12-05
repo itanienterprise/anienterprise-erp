@@ -626,3 +626,84 @@ main {
         }
     }
 }
+
+/* ═══════════════════════════════════════════════════════════
+   Light <-> Dark Theme Transition (Silky Cross-Fade + Fallback)
+   ═══════════════════════════════════════════════════════════ */
+@keyframes theme-fade-out {
+    from {
+        opacity: 1;
+    }
+
+    to {
+        opacity: 0;
+    }
+}
+
+@keyframes theme-fade-in {
+    from {
+        opacity: 0;
+    }
+
+    to {
+        opacity: 1;
+    }
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+    mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+    z-index: 1;
+    animation: theme-fade-out 0.65s cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+::view-transition-new(root) {
+    z-index: 2;
+    animation: theme-fade-in 0.65s cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+
+html.theme-transitioning *,
+html.theme-transitioning *::before,
+html.theme-transitioning *::after {
+    transition:
+        background-color 0.62s cubic-bezier(0.4, 0, 0.2, 1),
+        color 0.62s cubic-bezier(0.4, 0, 0.2, 1),
+        border-color 0.62s cubic-bezier(0.4, 0, 0.2, 1),
+        box-shadow 0.62s cubic-bezier(0.4, 0, 0.2, 1),
+        fill 0.62s cubic-bezier(0.4, 0, 0.2, 1),
+        stroke 0.62s cubic-bezier(0.4, 0, 0.2, 1) !important;
+}
+
+@keyframes theme-icon-pop {
+    0% {
+        opacity: 0.2;
+        transform: rotate(-60deg) scale(0.65);
+    }
+
+    100% {
+        opacity: 1;
+        transform: rotate(0deg) scale(1);
+    }
+}
+
+.theme-toggle-btn svg {
+    animation: theme-icon-pop 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    ::view-transition-old(root),
+    ::view-transition-new(root) {
+        animation: none !important;
+    }
+
+    html.theme-transitioning *,
+    html.theme-transitioning *::before,
+    html.theme-transitioning *::after,
+    .theme-toggle-btn svg {
+        transition: none !important;
+        animation: none !important;
+    }
+}
