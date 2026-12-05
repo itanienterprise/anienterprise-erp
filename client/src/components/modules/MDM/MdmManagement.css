@@ -169,6 +169,13 @@
   box-sizing: border-box;
 }
 
+@media (min-width: 769px) {
+  .mdm-nav-tabs {
+    justify-content: center;
+    justify-content: safe center;
+  }
+}
+
 .mdm-nav-tabs::-webkit-scrollbar {
   display: none;
 }

@@ -1782,12 +1782,12 @@ const Customer = ({
         <>
             <div className="customer-container space-y-6">
                 {!showForm && (
-                    <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
-                        <div className="w-full md:w-1/4">
-                            <h2 className="text-xl md:text-2xl font-bold text-gray-800 text-center md:text-left">Customer Management</h2>
+                    <div className="flex flex-col md:grid md:grid-cols-[1fr_minmax(0,28rem)_1fr] md:items-center gap-4">
+                        <div className="w-full md:w-auto">
+                            <h2 className="text-xl md:text-2xl font-bold text-gray-800 text-center md:text-left whitespace-nowrap">Customer Management</h2>
                         </div>
 
-                        <div className="w-full md:flex-1 max-w-none md:max-w-md mx-auto relative group">
+                        <div className="w-full relative group">
                             <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
                                 <SearchIcon className="h-4 w-4 text-gray-400 group-focus-within:text-blue-500 transition-colors" />
                             </div>
@@ -1945,9 +1945,9 @@ const Customer = ({
                 )}
 
                 {!showForm && (
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 w-full">
+                    <div className={`flex flex-col sm:flex-row sm:items-center ${isFilterActive ? 'justify-between' : 'sm:justify-center'} gap-3 w-full`}>
                         {/* Desktop Customer Type Filter (Original) */}
-                        <div className="hidden sm:flex items-center gap-1 bg-gray-100/50 p-1 rounded-xl w-full sm:w-fit justify-between sm:justify-start">
+                        <div className="hidden sm:flex items-center gap-1 bg-gray-100/50 p-1 rounded-xl w-full sm:w-fit justify-between sm:justify-center">
                             {['All Customer', 'General Customer', 'Party Customer'].map((type) => (
                                 <button
                                     key={type}

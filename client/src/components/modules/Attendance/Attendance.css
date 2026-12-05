@@ -82,6 +82,12 @@
   overflow-x: auto;
   scrollbar-width: none;
 }
+@media (min-width: 768px) {
+  .att-tabs {
+    justify-content: center;
+    justify-content: safe center;
+  }
+}
 .att-tabs::-webkit-scrollbar { display: none; }
 .att-tab {
   display: flex;
