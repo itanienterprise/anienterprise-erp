@@ -50,6 +50,12 @@ const getSavedOrderStatusFilter = () => {
     }
 };
 
+/** Returns true when an order item LC value is blank or a placeholder (excluding valid stock LC '0000'). */
+const isMissingLcValue = (val) => {
+    const lc = (val || '').toString().trim();
+    return !lc || lc === '-' || lc === '—' || lc === '--' || lc.toLowerCase() === 'n/a' || lc.toLowerCase() === 'none' || lc.toLowerCase() === 'null';
+};
+
 export const isOrderMissingLc = (order) => {
     if (!order) return true;
     const items = Array.isArray(order.items) ? order.items : [];
@@ -59,8 +65,7 @@ export const isOrderMissingLc = (order) => {
             ? item.brandEntries
             : [{ lcNo: item.lcNo || order.lcNo }];
         for (const be of entries) {
-            const lc = (be.lcNo || item.lcNo || order.lcNo || '').toString().trim();
-            if (!lc || lc === '-' || lc === '—' || lc === '--' || lc === '0000' || lc.toLowerCase() === 'n/a' || lc.toLowerCase() === 'none' || lc.toLowerCase() === 'null') {
+            if (isMissingLcValue(be.lcNo || item.lcNo || order.lcNo)) {
                 return true;
             }
         }
@@ -1512,7 +1517,7 @@ const OrderManagement = ({
                 const lcStockTotals = new Map();
                 brandList.forEach(b => {
                     const bLc = (b.lcNo || '').trim();
-                    if (!bLc || bLc === '-' || bLc === '—' || bLc === '--' || bLc === '0000') return;
+                    if (!bLc || bLc === '-' || bLc === '—' || bLc === '--') return;
                     if (cleanTargetBrand) {
                         const bBrand = norm(b.brand);
                         if (bBrand !== cleanTargetBrand) return;
@@ -4790,7 +4795,7 @@ const OrderManagement = ({
                                                             {(item.brandEntries || []).length > 0 ? (
                                                                 item.brandEntries.map((b, bIdx) => {
                                                                     const lc = (b.lcNo || item.lcNo || order.lcNo || '').toString().trim();
-                                                                    const isMissing = !lc || lc === '-' || lc === '—' || lc === '--' || lc === '0000' || lc.toLowerCase() === 'n/a';
+                                                                    const isMissing = isMissingLcValue(lc);
                                                                     return (
                                                                         <div key={bIdx} className={`text-[13px] whitespace-nowrap ${!isMissing ? 'font-bold text-purple-700' : 'font-semibold text-rose-500'}`}>
                                                                             {!isMissing ? lc : 'Missing LC'}
@@ -4800,7 +4805,7 @@ const OrderManagement = ({
                                                             ) : (
                                                                 (() => {
                                                                     const lc = (item.lcNo || order.lcNo || '').toString().trim();
-                                                                    const isMissing = !lc || lc === '-' || lc === '—' || lc === '--' || lc === '0000' || lc.toLowerCase() === 'n/a';
+                                                                    const isMissing = isMissingLcValue(lc);
                                                                     return (
                                                                         <div className={`text-[13px] whitespace-nowrap ${!isMissing ? 'font-bold text-purple-700' : 'font-semibold text-rose-500'}`}>
                                                                             {!isMissing ? lc : 'Missing LC'}

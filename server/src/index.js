@@ -4480,6 +4480,24 @@ apiRouter.get('/api/warehouses', async (req, res) => {
 });
 
 // Sale APIs
+/** Returns true when any item/brand entry in an order lacks a valid LC No (allowing stock LC '0000'). */
+function hasOrderMissingLc(orderData) {
+  const items = Array.isArray(orderData?.items) ? orderData.items : [];
+  if (items.length === 0) return true;
+  for (const item of items) {
+    const entries = (Array.isArray(item.brandEntries) && item.brandEntries.length > 0)
+      ? item.brandEntries
+      : [{ lcNo: item.lcNo || orderData.lcNo }];
+    for (const be of entries) {
+      const lc = (be.lcNo || item.lcNo || orderData.lcNo || '').toString().trim();
+      if (!lc || lc === '-' || lc === '—' || lc === '--' || lc.toLowerCase() === 'n/a' || lc.toLowerCase() === 'none' || lc.toLowerCase() === 'null') {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 apiRouter.post('/api/sales', async (req, res) => {
   try {
     const saleData = req.body;
@@ -4489,25 +4507,8 @@ apiRouter.post('/api/sales', async (req, res) => {
     const sType = saleData.saleType || 'General';
     const isOrderEntry = sType === 'Order' || sType === 'order' || saleData.isOrderEntry === true;
 
-    if ((saleData.status || '').toLowerCase() === 'accepted' && isOrderEntry) {
-      const items = Array.isArray(saleData.items) ? saleData.items : [];
-      let missingLc = items.length === 0;
-      for (const item of items) {
-        const entries = (Array.isArray(item.brandEntries) && item.brandEntries.length > 0)
-          ? item.brandEntries
-          : [{ lcNo: item.lcNo || saleData.lcNo }];
-        for (const be of entries) {
-          const lc = (be.lcNo || item.lcNo || saleData.lcNo || '').toString().trim();
-          if (!lc || lc === '-' || lc === '—' || lc === '--' || lc === '0000' || lc.toLowerCase() === 'n/a' || lc.toLowerCase() === 'none') {
-            missingLc = true;
-            break;
-          }
-        }
-        if (missingLc) break;
-      }
-      if (missingLc) {
-        return res.status(400).json({ message: 'Cannot accept order: LC No is missing. Please select an LC No before accepting.' });
-      }
+    if ((saleData.status || '').toLowerCase() === 'accepted' && isOrderEntry && hasOrderMissingLc(saleData)) {
+      return res.status(400).json({ message: 'Cannot accept order: LC No is missing. Please select an LC No before accepting.' });
     }
 
     let newInvoiceNo = isOrderEntry ? (saleData.orderNo || saleData.invoiceNo) : saleData.invoiceNo;
@@ -5049,23 +5050,7 @@ apiRouter.put('/api/sales/:id', async (req, res) => {
 
       if (isOrder) {
         const checkData = (Array.isArray(req.body.items) && req.body.items.length > 0) ? req.body : existingData;
-        const items = Array.isArray(checkData?.items) ? checkData.items : [];
-        let missingLc = items.length === 0;
-        for (const item of items) {
-          const entries = (Array.isArray(item.brandEntries) && item.brandEntries.length > 0)
-            ? item.brandEntries
-            : [{ lcNo: item.lcNo || checkData.lcNo }];
-          for (const be of entries) {
-            const lc = (be.lcNo || item.lcNo || checkData.lcNo || '').toString().trim();
-            if (!lc || lc === '-' || lc === '—' || lc === '--' || lc === '0000' || lc.toLowerCase() === 'n/a' || lc.toLowerCase() === 'none') {
-              missingLc = true;
-              break;
-            }
-          }
-          if (missingLc) break;
-        }
-
-        if (missingLc) {
+        if (hasOrderMissingLc(checkData)) {
           return res.status(400).json({ message: 'Cannot accept order: LC No is missing. Please edit the order to select an LC No before accepting.' });
         }
       }
