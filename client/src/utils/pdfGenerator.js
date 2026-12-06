@@ -5612,7 +5612,7 @@ export const generateInsurancePaymentReportPDF = (payments, filters, dateStr, lc
     }
 };
 
-export const generateCustomerHistoryPDF = (customer, historyData, summary, filters, activeTab) => {
+export const generateCustomerHistoryPDF = async (customer, historyData, summary, filters, activeTab) => {
     try {
         const isPurchase = activeTab === 'purchase';
         const isSales = activeTab === 'sales';
@@ -5626,40 +5626,130 @@ export const generateCustomerHistoryPDF = (customer, historyData, summary, filte
         const pageHeight = doc.internal.pageSize.height;
         const margin = 5;
 
+        const customerType = (customer.customerType || '').toLowerCase();
+        const isParty = customerType.includes('party');
+
         // Ensure history data is sorted ascending by date for reports
         const sortedHistoryData = [...historyData].sort((a, b) => new Date(a.date) - new Date(b.date));
 
-        // --- Header (Matching generateSalesReportPDF) ---
-        doc.setFontSize(22);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(0);
-        doc.text("M/S ANI ENTERPRISE", pageWidth / 2, 14, { align: 'center' });
-
-        doc.setFontSize(10);
-        doc.setFont('helvetica', 'normal');
-        doc.text("766, H.M Tower, Level-06, Borogola, Bogura-5800, Bangladesh", pageWidth / 2, 20, { align: 'center' });
-        doc.text("+8802588813057, anienterprise051@gmail.com, www.anienterprises.com.bd", pageWidth / 2, 25, { align: 'center' });
-
-        // Separator
-        doc.setDrawColor(0);
-        doc.setLineWidth(0.5);
-        doc.line(margin, 32, pageWidth - margin, 32);
-
-        // Report Title
-        doc.setFillColor(255, 255, 255);
-        doc.setDrawColor(0);
-        doc.rect(pageWidth / 2 - 50, 29, 100, 8, 'FD');
-        doc.setFontSize(12);
-        doc.setFont('helvetica', 'bold');
         let reportTitle = "";
         if (isPurchase) reportTitle = "CUSTOMER PURCHASE HISTORY";
         else if (isSales) reportTitle = "CUSTOMER SALES HISTORY";
         else if (isPayment) reportTitle = "CUSTOMER PAYMENT HISTORY";
         else if (isAll) reportTitle = "CUSTOMER ALL TRANSACTION HISTORY";
-        doc.text(reportTitle, pageWidth / 2, 34, { align: 'center' });
+
+        let infoStartY = 47;
+
+        if (isParty) {
+            // --- Header (Matching Stock Report PDF style) ---
+            const logoImg = await new Promise((resolve) => {
+                const img = new Image();
+                img.crossOrigin = 'anonymous';
+                img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = img.width;
+                    canvas.height = img.height;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0);
+                    resolve(canvas.toDataURL('image/png'));
+                };
+                img.onerror = () => resolve(null);
+                img.src = '/logo.png';
+            });
+
+            if (logoImg) {
+                doc.addImage(logoImg, 'PNG', margin, margin, 18, 18);
+            } else {
+                doc.setFillColor(249, 115, 22);
+                doc.roundedRect(margin, margin, 18, 18, 3, 3, 'F');
+                doc.setTextColor(255, 255, 255);
+                doc.setFontSize(16);
+                doc.setFont('helvetica', 'bold');
+                doc.text("A", margin + 9, margin + 11, { align: 'center' });
+            }
+
+            await preloadFrauncesFont().catch(() => { });
+            const isFrauncesLoaded = ensureFrauncesFont(doc);
+
+            const xPos = margin + 22;
+            const headerYPos = margin + 11;
+
+            doc.setFontSize(26);
+            if (isFrauncesLoaded) {
+                doc.setFont('Fraunces', 'normal');
+            } else {
+                doc.setFont('helvetica', 'bold');
+            }
+
+            doc.setTextColor(210, 210, 210);
+            if (typeof doc.setTextRenderingMode === 'function') {
+                doc.setTextRenderingMode(0);
+            }
+            doc.text("ANI ENTERPRISE", xPos + 0.3, headerYPos + 0.3);
+
+            doc.setTextColor(249, 115, 22);
+            if (typeof doc.setTextRenderingMode === 'function') {
+                doc.setTextRenderingMode(0);
+            }
+            doc.text("ANI ENTERPRISE", xPos, headerYPos);
+
+            doc.setFontSize(9);
+            doc.setFont('helvetica', 'normal');
+            doc.setTextColor(0, 0, 0);
+            doc.text([
+                "766, H.M Tower, Level-06",
+                "Borogola, Bogura, Bangladesh",
+                "Tel: +8802588813057",
+                "Email: anienterprise051@gmail.com"
+            ], pageWidth - margin, margin + 2, { align: 'right', lineHeightFactor: 1.15 });
+
+            // Orange divider line
+            let y = margin + 20;
+            doc.setDrawColor(249, 115, 22);
+            doc.setLineWidth(0.6);
+            doc.line(margin, y, pageWidth - margin, y);
+
+            // Orange Title badge
+            y += 2;
+            const badgeW = isAll ? 96 : 86;
+            doc.setFillColor(249, 115, 22);
+            doc.roundedRect((pageWidth / 2) - (badgeW / 2), y, badgeW, 7, 2, 2, 'F');
+            doc.setFontSize(11);
+            doc.setFont('helvetica', 'bold');
+            doc.setTextColor(255, 255, 255);
+            doc.text(reportTitle, pageWidth / 2, y + 5, { align: 'center' });
+
+            doc.setTextColor(0, 0, 0);
+            doc.setDrawColor(0, 0, 0);
+            infoStartY = y + 14;
+        } else {
+            // --- Header (Original for General Customer) ---
+            doc.setFontSize(22);
+            doc.setFont('helvetica', 'bold');
+            doc.setTextColor(0);
+            doc.text("M/S ANI ENTERPRISE", pageWidth / 2, 14, { align: 'center' });
+
+            doc.setFontSize(10);
+            doc.setFont('helvetica', 'normal');
+            doc.text("766, H.M Tower, Level-06, Borogola, Bogura-5800, Bangladesh", pageWidth / 2, 20, { align: 'center' });
+            doc.text("+8802588813057, anienterprise051@gmail.com, www.anienterprises.com.bd", pageWidth / 2, 25, { align: 'center' });
+
+            // Separator
+            doc.setDrawColor(0);
+            doc.setLineWidth(0.5);
+            doc.line(margin, 32, pageWidth - margin, 32);
+
+            // Report Title
+            doc.setFillColor(255, 255, 255);
+            doc.setDrawColor(0);
+            doc.rect(pageWidth / 2 - 50, 29, 100, 8, 'FD');
+            doc.setFontSize(12);
+            doc.setFont('helvetica', 'bold');
+            doc.text(reportTitle, pageWidth / 2, 34, { align: 'center' });
+        }
 
         // --- Info Row ---
-        let yPos = 47;
+        let yPos = infoStartY;
         doc.setFontSize(10);
         doc.setFont('helvetica', 'bold');
         doc.text("Company:", margin, yPos);
@@ -5691,12 +5781,10 @@ export const generateCustomerHistoryPDF = (customer, historyData, summary, filte
         }
 
         const dateStr = formatDate(new Date().toISOString().split('T')[0]);
-        doc.text(`Printed on: ${dateStr}`, pageWidth - margin, 47, { align: 'right' });
+        doc.text(`Printed on: ${dateStr}`, pageWidth - margin, infoStartY, { align: 'right' });
 
         // --- Table ---
         const tableRows = [];
-        const customerType = (customer.customerType || '').toLowerCase();
-        const isParty = customerType.includes('party');
 
         if (isAll) {
             reportTitle = "CUSTOMER ACCOUNT LEDGER";
@@ -5938,7 +6026,7 @@ export const generateCustomerHistoryPDF = (customer, historyData, summary, filte
             ];
 
             // Draw Single Summary Card (matching C&F History style)
-            const cardY = 43;
+            const cardY = isParty ? 38 : 43;
             const cardWidth = 78;
             const cardHeight = isParty ? 28 : 23;
             const cardX = (pageWidth - cardWidth) / 2;
@@ -6066,6 +6154,9 @@ export const generateCustomerHistoryPDF = (customer, historyData, summary, filte
         } else if (isSales) {
             let totalQty = 0, totalAmt = 0, totalDisc = 0, totalTrucksCount = 0;
             let slIndex = 1;
+            const selectedPaymentRows = isParty && Array.isArray(summary?.selectedSalesPaymentRows)
+                ? summary.selectedSalesPaymentRows
+                : [];
 
             const invoiceGroups = [];
             sortedHistoryData.forEach(item => {
@@ -6088,9 +6179,10 @@ export const generateCustomerHistoryPDF = (customer, historyData, summary, filte
                 pg.items.push(item);
             });
 
-            invoiceGroups.forEach((ig) => {
+            invoiceGroups.forEach((ig, igIndex) => {
                 const totalRowsForInv = ig.products.reduce((sum, p) => sum + p.items.length, 0);
                 let isFirstRowOfInv = true;
+                const selectedPayment = isParty ? selectedPaymentRows[igIndex] : null;
 
                 ig.products.forEach((pg) => {
                     const totalRowsForProd = pg.items.length;
@@ -6114,7 +6206,8 @@ export const generateCustomerHistoryPDF = (customer, historyData, summary, filte
                             row.push({ content: ig.dateStr, rowSpan: totalRowsForInv, styles: { halign: 'center', valign: 'middle' } });
                             row.push({ content: ig.invNo, rowSpan: totalRowsForInv, styles: { valign: 'middle' } });
                             if (isParty) {
-                                row.push({ content: ig.lcNo, rowSpan: totalRowsForInv, styles: { valign: 'middle' } });
+                                const lcText = ig.lcNo && ig.lcNo !== '-' ? String(ig.lcNo).trim().slice(-5) : '-';
+                                row.push({ content: lcText, rowSpan: totalRowsForInv, styles: { valign: 'middle' } });
                             }
                         }
 
@@ -6124,7 +6217,7 @@ export const generateCustomerHistoryPDF = (customer, historyData, summary, filte
                         }
 
                         if (isParty) {
-                            row.push(item.truck || '-');
+                            row.push({ content: item.truck || '-', styles: { halign: 'center' } });
                         } else {
                             row.push(item.brand || '-');
                         }
@@ -6132,9 +6225,29 @@ export const generateCustomerHistoryPDF = (customer, historyData, summary, filte
                         row.push(
                             { content: qty.toLocaleString('en-US'), styles: { halign: 'right' } },
                             { content: `${parseFloat(item.rate || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, styles: { halign: 'right' } },
-                            { content: `${amt.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, styles: { halign: 'right' } },
-                            { content: `${disc.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, styles: { halign: 'right' } }
+                            { content: `${amt.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, styles: { halign: 'right' } }
                         );
+
+                        if (isParty) {
+                            if (isFirstRowOfInv) {
+                                row.push(
+                                    {
+                                        content: selectedPayment ? (selectedPayment.displayDate || '-') : '-',
+                                        rowSpan: totalRowsForInv,
+                                        styles: { halign: 'center', valign: 'middle' }
+                                    },
+                                    {
+                                        content: selectedPayment
+                                            ? `${(parseFloat(selectedPayment.amount) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
+                                            : '-',
+                                        rowSpan: totalRowsForInv,
+                                        styles: { halign: 'right', valign: 'middle' }
+                                    }
+                                );
+                            }
+                        } else {
+                            row.push({ content: `${disc.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, styles: { halign: 'right' } });
+                        }
 
                         tableRows.push(row);
 
@@ -6144,38 +6257,122 @@ export const generateCustomerHistoryPDF = (customer, historyData, summary, filte
                 });
             });
 
+            if (isParty && selectedPaymentRows.length > invoiceGroups.length) {
+                selectedPaymentRows.slice(invoiceGroups.length).forEach((paymentRow) => {
+                    tableRows.push([
+                        { content: '-', styles: { halign: 'center' } },
+                        { content: '-', styles: { halign: 'center' } },
+                        '-',
+                        '-',
+                        '-',
+                        { content: '-', styles: { halign: 'center' } },
+                        { content: '-', styles: { halign: 'right' } },
+                        { content: '-', styles: { halign: 'right' } },
+                        { content: '-', styles: { halign: 'right' } },
+                        { content: paymentRow.displayDate || '-', styles: { halign: 'center' } },
+                        { content: `${(parseFloat(paymentRow.amount) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`, styles: { halign: 'right' } }
+                    ]);
+                });
+            }
+
+            const totalSelectedPaymentAmt = isParty
+                ? selectedPaymentRows.reduce((sum, p) => sum + (parseFloat(p.amount) || 0), 0)
+                : 0;
+            const salesBalanceAmt = totalAmt - totalSelectedPaymentAmt;
+
             // Add Grand Total row
-            tableRows.push([
-                { content: 'GRAND TOTAL', colSpan: isParty ? 5 : 4, styles: { halign: 'right', fontStyle: 'bold', fillColor: [240, 240, 240] } },
-                { content: isParty ? totalTrucksCount.toLocaleString('en-US') : '', styles: { halign: 'center', fontStyle: 'bold', fillColor: [240, 240, 240] } },
-                { content: totalQty.toLocaleString('en-US'), styles: { halign: 'right', fontStyle: 'bold', fillColor: [240, 240, 240] } },
-                { content: '', styles: { fillColor: [240, 240, 240] } },
-                { content: totalAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold', fillColor: [240, 240, 240] } },
-                { content: totalDisc.toLocaleString('en-IN', { minimumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold', fillColor: [240, 240, 240] } }
-            ]);
+            if (isParty) {
+                tableRows.push([
+                    { content: 'GRAND TOTAL', colSpan: 5, styles: { halign: 'right', fontStyle: 'bold', fillColor: [240, 240, 240] } },
+                    { content: totalTrucksCount.toLocaleString('en-US'), styles: { halign: 'center', fontStyle: 'bold', fillColor: [240, 240, 240] } },
+                    { content: totalQty.toLocaleString('en-US'), styles: { halign: 'right', fontStyle: 'bold', fillColor: [240, 240, 240] } },
+                    { content: '', styles: { fillColor: [240, 240, 240] } },
+                    { content: totalAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold', fillColor: [240, 240, 240] } },
+                    { content: '', styles: { fillColor: [240, 240, 240] } },
+                    {
+                        content: selectedPaymentRows.length > 0
+                            ? totalSelectedPaymentAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 })
+                            : '-',
+                        styles: { halign: 'right', fontStyle: 'bold', fillColor: [240, 240, 240] }
+                    }
+                ]);
+            } else {
+                tableRows.push([
+                    { content: 'GRAND TOTAL', colSpan: 4, styles: { halign: 'right', fontStyle: 'bold', fillColor: [240, 240, 240] } },
+                    { content: '', styles: { halign: 'center', fontStyle: 'bold', fillColor: [240, 240, 240] } },
+                    { content: totalQty.toLocaleString('en-US'), styles: { halign: 'right', fontStyle: 'bold', fillColor: [240, 240, 240] } },
+                    { content: '', styles: { fillColor: [240, 240, 240] } },
+                    { content: totalAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold', fillColor: [240, 240, 240] } },
+                    { content: totalDisc.toLocaleString('en-IN', { minimumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold', fillColor: [240, 240, 240] } }
+                ]);
+            }
+
+            let tableStartY = yPos + 10;
+            if (isParty) {
+                // Centered Summary Card for Border Customer Sales History
+                const cardY = 38;
+                const cardWidth = 74;
+                const cardHeight = 23;
+                const cardX = (pageWidth - cardWidth) / 2;
+
+                doc.setFillColor(255, 255, 255);
+                doc.setDrawColor(0);
+                doc.setLineWidth(0.2);
+                doc.rect(cardX, cardY, cardWidth, cardHeight, 'S');
+
+                doc.setFontSize(9);
+                doc.setTextColor(0);
+                doc.setFont('helvetica', 'bold');
+
+                const cardLineHeight = 5;
+                let currentCardY = cardY + 1;
+
+                currentCardY += cardLineHeight;
+                doc.text("TOTAL TRUCK", cardX + 4, currentCardY);
+                doc.text(":", cardX + 35, currentCardY);
+                doc.text(totalTrucksCount.toLocaleString('en-US'), cardX + 38, currentCardY);
+
+                currentCardY += cardLineHeight;
+                doc.text("TOTAL AMOUNT", cardX + 4, currentCardY);
+                doc.text(":", cardX + 35, currentCardY);
+                doc.text(totalAmt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), cardX + 38, currentCardY);
+
+                currentCardY += cardLineHeight;
+                doc.text("PAID AMOUNT", cardX + 4, currentCardY);
+                doc.text(":", cardX + 35, currentCardY);
+                doc.text(totalSelectedPaymentAmt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), cardX + 38, currentCardY);
+
+                currentCardY += cardLineHeight;
+                doc.text("BALANCE", cardX + 4, currentCardY);
+                doc.text(":", cardX + 35, currentCardY);
+                doc.text(salesBalanceAmt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), cardX + 38, currentCardY);
+
+                tableStartY = Math.max(yPos + 10, cardY + cardHeight + 4);
+            }
 
             const headers = isParty
-                ? [['SL', 'Date', 'Invoice No', 'LC No', 'Product', 'Truck', 'Qty(kg)', 'Rate(TK)', 'Amount', 'Disc']]
+                ? [['SL', 'Date', 'Invoice No', 'LC No', 'Product', 'Truck', 'Qty(kg)', 'Rate(TK)', 'Amount', 'Payment Date', 'Payment Amount']]
                 : [['SL', 'Date', 'Invoice No', 'Product', 'Brand', 'Qty(KG)', 'Rate(TK)', 'Amount', 'Disc']];
 
             autoTable(doc, {
-                startY: yPos + 10,
+                startY: tableStartY,
                 head: headers,
                 body: tableRows,
                 theme: 'grid',
-                styles: { fontSize: 9, cellPadding: 1.2, lineColor: [0, 0, 0], lineWidth: 0.1, textColor: [0, 0, 0] },
-                headStyles: { fillColor: [245, 245, 245], fontStyle: 'bold', halign: 'center' },
+                styles: { fontSize: isParty ? 8.5 : 9, cellPadding: isParty ? 1 : 1.2, lineColor: [0, 0, 0], lineWidth: 0.1, textColor: [0, 0, 0] },
+                headStyles: { fillColor: [245, 245, 245], fontStyle: 'bold', halign: 'center', valign: 'middle' },
                 columnStyles: isParty ? {
-                    0: { halign: 'center', cellWidth: 10 },   // SL
-                    1: { cellWidth: 20, halign: 'center' },   // Date
-                    2: { cellWidth: 22 },                     // Invoice No
-                    3: { cellWidth: 25 },                     // LC No
-                    4: { cellWidth: 25 },                     // Product
-                    5: { halign: 'left', cellWidth: 12 },     // Truck
-                    6: { halign: 'right', cellWidth: 24 },    // Qty
-                    7: { halign: 'right', cellWidth: 18 },    // Rate
-                    8: { halign: 'right', cellWidth: 24 },    // Amount
-                    9: { halign: 'right', cellWidth: 14 }     // Disc
+                    0: { halign: 'center', cellWidth: 8 },    // SL
+                    1: { cellWidth: 19, halign: 'center' },   // Date
+                    2: { cellWidth: 18 },                     // Invoice No
+                    3: { cellWidth: 14 },                     // LC No (last 5 digits)
+                    4: { cellWidth: 28 },                     // Product (single line)
+                    5: { halign: 'center', cellWidth: 11 },   // Truck
+                    6: { halign: 'right', cellWidth: 15 },    // Qty(kg)
+                    7: { halign: 'right', cellWidth: 20 },    // Rate(TK)
+                    8: { halign: 'right', cellWidth: 25 },    // Amount
+                    9: { halign: 'center', cellWidth: 20 },   // Payment Date
+                    10: { halign: 'right', cellWidth: 24 }    // Payment Amount -> Total: 200mm
                 } : {
                     0: { halign: 'center', cellWidth: 10 },   // SL
                     1: { cellWidth: 22, halign: 'center' },   // Date
@@ -12697,115 +12894,115 @@ export const generatePattyCashReportPDF = async (records = [], filters = {}, sum
                 margin: { left: margin, right: margin }
             });
         } else {
-        // --- Details Table Data (Sorted by Date & Entry Sequence Ascending) ---
-        const sortedRecords = records.filter(r => r.type !== 'opening').sort((a, b) => {
-            const dateA = (a.date || '').split('T')[0];
-            const dateB = (b.date || '').split('T')[0];
-            if (dateA !== dateB) {
-                return dateA.localeCompare(dateB);
-            }
-            const timeA = new Date(a.createdAt || 0).getTime();
-            const timeB = new Date(b.createdAt || 0).getTime();
-            if (timeA !== timeB && timeA && timeB) {
-                return timeA - timeB;
-            }
-            return String(a._id || '').localeCompare(String(b._id || ''));
-        });
+            // --- Details Table Data (Sorted by Date & Entry Sequence Ascending) ---
+            const sortedRecords = records.filter(r => r.type !== 'opening').sort((a, b) => {
+                const dateA = (a.date || '').split('T')[0];
+                const dateB = (b.date || '').split('T')[0];
+                if (dateA !== dateB) {
+                    return dateA.localeCompare(dateB);
+                }
+                const timeA = new Date(a.createdAt || 0).getTime();
+                const timeB = new Date(b.createdAt || 0).getTime();
+                if (timeA !== timeB && timeA && timeB) {
+                    return timeA - timeB;
+                }
+                return String(a._id || '').localeCompare(String(b._id || ''));
+            });
 
-        let runningBal = openingBal;
-        let sumIn = 0;
-        let sumOut = 0;
+            let runningBal = openingBal;
+            let sumIn = 0;
+            let sumOut = 0;
 
-        const tableRows = sortedRecords.map((r, idx) => {
-            const amt = parseFloat(r.amount) || 0;
-            const isInflow = r.type === 'inflow';
-            const isTransfer = r.type === 'transfer';
-            if (isInflow) {
-                sumIn += amt;
-                runningBal += amt;
-            } else if (!isTransfer) {
-                sumOut += amt;
-                runningBal -= amt;
-            }
+            const tableRows = sortedRecords.map((r, idx) => {
+                const amt = parseFloat(r.amount) || 0;
+                const isInflow = r.type === 'inflow';
+                const isTransfer = r.type === 'transfer';
+                if (isInflow) {
+                    sumIn += amt;
+                    runningBal += amt;
+                } else if (!isTransfer) {
+                    sumOut += amt;
+                    runningBal -= amt;
+                }
 
-            const typeLabel = isInflow ? 'Cash In' : isTransfer ? 'Transfer' : 'Expense';
-            const particularsText = String(r.particulars || '-')
-                .replace(/→/g, 'to')
-                .replace(/⇄/g, '')
-                .replace(/•/g, '-')
-                .trim();
-            const bankDetails = r.bankName ? `${r.bankName}${r.branch ? ` (${r.branch})` : ''}${r.accountNo ? ` - ${r.accountNo}` : ''}` : '-';
+                const typeLabel = isInflow ? 'Cash In' : isTransfer ? 'Transfer' : 'Expense';
+                const particularsText = String(r.particulars || '-')
+                    .replace(/→/g, 'to')
+                    .replace(/⇄/g, '')
+                    .replace(/•/g, '-')
+                    .trim();
+                const bankDetails = r.bankName ? `${r.bankName}${r.branch ? ` (${r.branch})` : ''}${r.accountNo ? ` - ${r.accountNo}` : ''}` : '-';
 
-            return [
-                idx + 1,
-                formatDate(r.date),
-                String(r.voucherNo || '-').trim(),
-                typeLabel,
-                particularsText,
-                String(r.paymentMode || 'Cash').trim(),
-                bankDetails,
-                isInflow ? amt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-',
-                !isInflow && !isTransfer ? amt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : (isTransfer ? `T: ${amt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '-'),
-                runningBal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                return [
+                    idx + 1,
+                    formatDate(r.date),
+                    String(r.voucherNo || '-').trim(),
+                    typeLabel,
+                    particularsText,
+                    String(r.paymentMode || 'Cash').trim(),
+                    bankDetails,
+                    isInflow ? amt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-',
+                    !isInflow && !isTransfer ? amt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : (isTransfer ? `T: ${amt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '-'),
+                    runningBal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                ];
+            });
+
+            const tableHeaders = [
+                ['SL', 'Date', 'Voucher No', 'Type', 'Particulars', 'Method', 'Bank / Account', 'Cash In (Tk)', 'Cash Out (Tk)', 'Balance (Tk)']
             ];
-        });
 
-        const tableHeaders = [
-            ['SL', 'Date', 'Voucher No', 'Type', 'Particulars', 'Method', 'Bank / Account', 'Cash In (Tk)', 'Cash Out (Tk)', 'Balance (Tk)']
-        ];
+            const footerRow = [
+                { content: 'TOTAL SUMMARY', colSpan: 7, styles: { halign: 'right', fontStyle: 'bold' } },
+                { content: sumIn.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold' } },
+                { content: sumOut.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold' } },
+                { content: (openingBal + sumIn - sumOut).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold' } }
+            ];
 
-        const footerRow = [
-            { content: 'TOTAL SUMMARY', colSpan: 7, styles: { halign: 'right', fontStyle: 'bold' } },
-            { content: sumIn.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold' } },
-            { content: sumOut.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold' } },
-            { content: (openingBal + sumIn - sumOut).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), styles: { halign: 'right', fontStyle: 'bold' } }
-        ];
-
-        autoTable(doc, {
-            startY: y,
-            head: tableHeaders,
-            body: tableRows,
-            foot: [footerRow],
-            showFoot: 'lastPage',
-            theme: 'grid',
-            styles: {
-                fontSize: 9,
-                cellPadding: 1.5,
-                textColor: [0, 0, 0],
-                lineColor: [0, 0, 0],
-                lineWidth: 0.1,
-                valign: 'middle'
-            },
-            headStyles: {
-                fillColor: [245, 245, 245],
-                textColor: [0, 0, 0],
-                fontStyle: 'bold',
-                fontSize: 9,
-                halign: 'center',
-                valign: 'middle',
-                lineWidth: 0.1
-            },
-            footStyles: {
-                fillColor: [245, 245, 245],
-                textColor: [0, 0, 0],
-                fontStyle: 'bold',
-                fontSize: 9,
-                lineWidth: 0.1
-            },
-            columnStyles: {
-                0: { cellWidth: 7, halign: 'center', valign: 'middle' },
-                1: { cellWidth: 20, halign: 'center', valign: 'middle' },
-                2: { cellWidth: 22, halign: 'center', valign: 'middle', fontStyle: 'bold' },
-                3: { cellWidth: 16, halign: 'center', valign: 'middle' },
-                4: { cellWidth: 84, halign: 'left', valign: 'middle' }, // Particulars
-                5: { cellWidth: 14, halign: 'center', valign: 'middle' },
-                6: { cellWidth: 45, halign: 'left', valign: 'middle' }, // Bank / Account
-                7: { cellWidth: 24, halign: 'right', valign: 'middle', fontStyle: 'bold' },
-                8: { cellWidth: 24, halign: 'right', valign: 'middle', fontStyle: 'bold' },
-                9: { cellWidth: 24, halign: 'right', valign: 'middle', fontStyle: 'bold' }
-            },
-            margin: { left: margin, right: margin }
-        });
+            autoTable(doc, {
+                startY: y,
+                head: tableHeaders,
+                body: tableRows,
+                foot: [footerRow],
+                showFoot: 'lastPage',
+                theme: 'grid',
+                styles: {
+                    fontSize: 9,
+                    cellPadding: 1.5,
+                    textColor: [0, 0, 0],
+                    lineColor: [0, 0, 0],
+                    lineWidth: 0.1,
+                    valign: 'middle'
+                },
+                headStyles: {
+                    fillColor: [245, 245, 245],
+                    textColor: [0, 0, 0],
+                    fontStyle: 'bold',
+                    fontSize: 9,
+                    halign: 'center',
+                    valign: 'middle',
+                    lineWidth: 0.1
+                },
+                footStyles: {
+                    fillColor: [245, 245, 245],
+                    textColor: [0, 0, 0],
+                    fontStyle: 'bold',
+                    fontSize: 9,
+                    lineWidth: 0.1
+                },
+                columnStyles: {
+                    0: { cellWidth: 7, halign: 'center', valign: 'middle' },
+                    1: { cellWidth: 20, halign: 'center', valign: 'middle' },
+                    2: { cellWidth: 22, halign: 'center', valign: 'middle', fontStyle: 'bold' },
+                    3: { cellWidth: 16, halign: 'center', valign: 'middle' },
+                    4: { cellWidth: 84, halign: 'left', valign: 'middle' }, // Particulars
+                    5: { cellWidth: 14, halign: 'center', valign: 'middle' },
+                    6: { cellWidth: 45, halign: 'left', valign: 'middle' }, // Bank / Account
+                    7: { cellWidth: 24, halign: 'right', valign: 'middle', fontStyle: 'bold' },
+                    8: { cellWidth: 24, halign: 'right', valign: 'middle', fontStyle: 'bold' },
+                    9: { cellWidth: 24, halign: 'right', valign: 'middle', fontStyle: 'bold' }
+                },
+                margin: { left: margin, right: margin }
+            });
         }
 
         // --- Signatures at Bottom (Positioned cleanly below table) ---

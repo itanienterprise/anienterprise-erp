@@ -101,6 +101,16 @@ const Customer = ({
     const historyFilterPanelRef = useRef(null);
     const historyFilterButtonRef = useRef(null);
 
+    // Border Customer Sales History Payment Date Dropdown State
+    const [salesPaymentDropdownCustomerId, setSalesPaymentDropdownCustomerId] = useState(null);
+    const [selectedSalesPaymentDatesState, setSelectedSalesPaymentDatesState] = useState({ customerId: null, dates: [] });
+    const salesPaymentDropdownRef = useRef(null);
+    const showSalesPaymentDateDropdown = Boolean(viewData?._id && salesPaymentDropdownCustomerId === viewData._id);
+    const selectedSalesPaymentDates = useMemo(
+        () => (selectedSalesPaymentDatesState.customerId === viewData?._id ? selectedSalesPaymentDatesState.dates : []),
+        [selectedSalesPaymentDatesState, viewData?._id]
+    );
+
     const [showPaymentForm, setShowPaymentForm] = useState(false);
     const [expandedRows, setExpandedRows] = useState([]);
     const [expandedMobileCards, setExpandedMobileCards] = useState(null);
@@ -175,6 +185,19 @@ const Customer = ({
         document.addEventListener('mousedown', handleClickOutside);
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, [showHistoryFilterPanel]);
+
+    // Click-outside handler for Border Customer sales payment date dropdown
+    useEffect(() => {
+        if (!showSalesPaymentDateDropdown) return;
+        const handleClickOutside = (event) => {
+            if (event.target && !document.body.contains(event.target)) return;
+            if (salesPaymentDropdownRef.current && !salesPaymentDropdownRef.current.contains(event.target)) {
+                setSalesPaymentDropdownCustomerId(null);
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, [showSalesPaymentDateDropdown]);
 
     // Click outside handler for history filter dropdowns
     useEffect(() => {
@@ -1412,6 +1435,92 @@ const Customer = ({
             return 0;
         });
     }, [viewData, historySearchQuery, historyFilters, historySortConfig]);
+
+    // Border Customer payment date options (date + amount) for Sales History dropdown
+    const salesPaymentDateOptions = useMemo(() => {
+        if (!isParty || !viewData) return [];
+        const grouped = new Map();
+
+        (viewData.paymentHistory || []).forEach(item => {
+            if ((item.status || '').toLowerCase() === 'requested') return;
+            const displayDate = formatDate(item.date);
+            const dateKey = displayDate.replace(/-/g, '/');
+            const amount = parseFloat(item.amount) || 0;
+            const timestamp = getItemTimestamp(item) || 0;
+
+            if (grouped.has(dateKey)) {
+                const existing = grouped.get(dateKey);
+                existing.amount += amount;
+                existing.count += 1;
+                if (timestamp > existing.timestamp) existing.timestamp = timestamp;
+            } else {
+                grouped.set(dateKey, {
+                    dateKey,
+                    displayDate,
+                    amount,
+                    count: 1,
+                    timestamp
+                });
+            }
+        });
+
+        return Array.from(grouped.values()).sort((a, b) => b.timestamp - a.timestamp);
+    }, [isParty, viewData]);
+
+    const setSelectedSalesPaymentDates = (nextDates) => {
+        const currentId = viewData?._id || null;
+        setSelectedSalesPaymentDatesState(prev => {
+            const currentDates = prev.customerId === currentId ? prev.dates : [];
+            const resolvedDates = typeof nextDates === 'function' ? nextDates(currentDates) : nextDates;
+            return { customerId: currentId, dates: resolvedDates };
+        });
+    };
+
+    const toggleSalesPaymentDate = (dateKey) => {
+        setSelectedSalesPaymentDates(prev =>
+            prev.includes(dateKey)
+                ? prev.filter(d => d !== dateKey)
+                : [...prev, dateKey]
+        );
+    };
+
+    const selectedSalesPaymentRows = useMemo(() => {
+        if (!isParty || selectedSalesPaymentDates.length === 0) return [];
+        const selectedSet = new Set(selectedSalesPaymentDates);
+        return salesPaymentDateOptions
+            .filter(opt => selectedSet.has(opt.dateKey))
+            .sort((a, b) => a.timestamp - b.timestamp);
+    }, [isParty, salesPaymentDateOptions, selectedSalesPaymentDates]);
+
+    const groupedSalesHistoryEntries = useMemo(() => {
+        if (!filteredSalesHistory || filteredSalesHistory.length === 0) return [];
+        const grouped = filteredSalesHistory.reduce((groups, item) => {
+            const invoice = item.invoiceNo || 'Unknown';
+            if (!groups[invoice]) {
+                groups[invoice] = {
+                    invoiceNo: invoice,
+                    lcNo: item.lcNo || '',
+                    date: item.date,
+                    status: item.status,
+                    items: [],
+                    totalAmount: 0,
+                    totalDiscount: 0,
+                    totalPaid: 0,
+                    totalQty: 0,
+                    trucks: new Set()
+                };
+            }
+            groups[invoice].items.push(item);
+            groups[invoice].totalAmount += parseFloat(item.amount || 0);
+            groups[invoice].totalDiscount += parseFloat(item.discount || 0);
+            groups[invoice].totalPaid += parseFloat(item.paid || 0);
+            groups[invoice].totalQty += parseFloat(item.quantity || 0);
+            if (item.lcNo && !groups[invoice].lcNo) groups[invoice].lcNo = item.lcNo;
+            if (item.truck) groups[invoice].trucks.add(item.truck);
+            return groups;
+        }, {});
+        return Object.entries(grouped);
+    }, [filteredSalesHistory]);
 
     const filteredPayToCustomerHistory = useMemo(() => {
         const filtered = (viewData?.payToCustomerHistory || []).filter(item => {
@@ -3294,8 +3403,119 @@ const Customer = ({
                                     {/* Sales History Table */}
                                     {activeHistoryTab === 'sales' && (
                                         <>
-                                            <div className="flex items-center gap-4 mb-3 md:mb-4">
+                                            <div className="flex flex-wrap items-center justify-between gap-3 mb-3 md:mb-4">
                                                 <h4 className="text-base md:text-lg font-bold text-gray-800">Sales History</h4>
+                                                {isParty && (
+                                                    <div className="relative" ref={salesPaymentDropdownRef}>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setSalesPaymentDropdownCustomerId(prev => (prev === viewData?._id ? null : viewData?._id || null))}
+                                                            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl border text-xs font-semibold transition-all shadow-sm active:scale-95 ${
+                                                                showSalesPaymentDateDropdown || selectedSalesPaymentDates.length > 0
+                                                                    ? 'bg-blue-50 border-blue-200 text-blue-600'
+                                                                    : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50 hover:border-gray-300'
+                                                            }`}
+                                                        >
+                                                            <WalletIcon className="w-3.5 h-3.5" />
+                                                            <span>
+                                                                {selectedSalesPaymentDates.length > 0
+                                                                    ? `Payment Date (${selectedSalesPaymentDates.length})`
+                                                                    : 'Payment Date'}
+                                                            </span>
+                                                            <ChevronDownIcon
+                                                                className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                                                                    showSalesPaymentDateDropdown ? 'rotate-180' : ''
+                                                                }`}
+                                                            />
+                                                        </button>
+
+                                                        {showSalesPaymentDateDropdown && (
+                                                            <div className="absolute right-0 mt-2 w-72 sm:w-80 bg-white border border-gray-200 rounded-xl shadow-2xl z-50 overflow-hidden">
+                                                                <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-gray-100 bg-gray-50/70">
+                                                                    <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
+                                                                        Payment Date & Amount
+                                                                    </span>
+                                                                    {salesPaymentDateOptions.length > 0 && (
+                                                                        <div className="flex items-center gap-2">
+                                                                            {selectedSalesPaymentDates.length < salesPaymentDateOptions.length && (
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() => setSelectedSalesPaymentDates(salesPaymentDateOptions.map(opt => opt.dateKey))}
+                                                                                    className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 transition-colors"
+                                                                                >
+                                                                                    Select All
+                                                                                </button>
+                                                                            )}
+                                                                            {selectedSalesPaymentDates.length > 0 && (
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() => setSelectedSalesPaymentDates([])}
+                                                                                    className="text-[11px] font-semibold text-gray-500 hover:text-red-600 transition-colors"
+                                                                                >
+                                                                                    Clear
+                                                                                </button>
+                                                                            )}
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+
+                                                                <div className="max-h-64 overflow-y-auto divide-y divide-gray-100">
+                                                                    {salesPaymentDateOptions.length > 0 ? (
+                                                                        salesPaymentDateOptions.map((opt) => {
+                                                                            const isChecked = selectedSalesPaymentDates.includes(opt.dateKey);
+                                                                            return (
+                                                                                <label
+                                                                                    key={opt.dateKey}
+                                                                                    className={`flex items-center justify-between gap-3 px-3.5 py-2.5 cursor-pointer transition-colors ${
+                                                                                        isChecked ? 'bg-blue-50/60' : 'hover:bg-gray-50'
+                                                                                    }`}
+                                                                                >
+                                                                                    <div className="flex items-center gap-2.5 min-w-0">
+                                                                                        <input
+                                                                                            type="checkbox"
+                                                                                            checked={isChecked}
+                                                                                            onChange={() => toggleSalesPaymentDate(opt.dateKey)}
+                                                                                            className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 cursor-pointer flex-shrink-0"
+                                                                                        />
+                                                                                        <span className="text-xs font-semibold text-gray-800 truncate">
+                                                                                            {opt.displayDate}
+                                                                                        </span>
+                                                                                        {opt.count > 1 && (
+                                                                                            <span className="text-[10px] font-medium text-gray-400">
+                                                                                                ({opt.count})
+                                                                                            </span>
+                                                                                        )}
+                                                                                    </div>
+                                                                                    <span className="text-xs font-bold text-indigo-600 whitespace-nowrap">
+                                                                                        ৳{opt.amount.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+                                                                                    </span>
+                                                                                </label>
+                                                                            );
+                                                                        })
+                                                                    ) : (
+                                                                        <div className="px-4 py-6 text-center text-xs text-gray-400 italic">
+                                                                            No payment dates found
+                                                                        </div>
+                                                                    )}
+                                                                </div>
+
+                                                                {selectedSalesPaymentDates.length > 0 && (
+                                                                    <div className="flex items-center justify-between px-3.5 py-2 border-t border-gray-100 bg-gray-50/70 text-[11px]">
+                                                                        <span className="font-semibold text-gray-500">
+                                                                            {selectedSalesPaymentDates.length} date{selectedSalesPaymentDates.length > 1 ? 's' : ''} selected
+                                                                        </span>
+                                                                        <span className="font-bold text-indigo-600">
+                                                                            ৳{salesPaymentDateOptions
+                                                                                .filter(opt => selectedSalesPaymentDates.includes(opt.dateKey))
+                                                                                .reduce((sum, opt) => sum + opt.amount, 0)
+                                                                                .toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+                                                                        </span>
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                )}
                                             </div>
                                             <div className="bg-gray-50 rounded-xl border border-gray-200 overflow-hidden">
                                                 {/* Desktop Sales History Table */}
@@ -3352,23 +3572,8 @@ const Customer = ({
                                                                         <SortIcon config={historySortConfig} columnKey="amount" />
                                                                     </div>
                                                                 </th>
-                                                                <th className="px-4 py-3 font-semibold text-gray-600 text-left cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => requestHistorySort('discount')}>
-                                                                    <div className="flex items-center justify-start gap-1">
-                                                                        <span>Discount</span>
-                                                                        <SortIcon config={historySortConfig} columnKey="discount" />
-                                                                    </div>
-                                                                </th>
-                                                                <th className="px-4 py-3 font-semibold text-gray-600 text-left cursor-pointer hover:bg-gray-100 transition-colors" onClick={() => requestHistorySort('paid')}>
-                                                                    <div className="flex items-center justify-start gap-1">
-                                                                        <span>Paid</span>
-                                                                        <SortIcon config={historySortConfig} columnKey="paid" />
-                                                                    </div>
-                                                                </th>
-                                                                <th className="px-4 py-3 font-semibold text-gray-600 text-left cursor-pointer hover:bg-gray-100 transition-colors">
-                                                                    <div className="flex items-center justify-start gap-1">
-                                                                        <span>Balance</span>
-                                                                    </div>
-                                                                </th>
+                                                                <th className="px-4 py-3 font-semibold text-gray-600 text-left">Payment Date</th>
+                                                                <th className="px-4 py-3 font-semibold text-gray-600 text-left">Payment Amount</th>
                                                                 <th className="px-4 py-3 font-semibold text-gray-600 text-left">Action</th>
                                                             </tr>
                                                         ) : (
@@ -3438,34 +3643,44 @@ const Customer = ({
                                                         )}
                                                     </thead>
                                                     <tbody>
-                                                        {filteredSalesHistory && filteredSalesHistory.length > 0 ? (
-                                                            Object.entries(
-                                                                filteredSalesHistory.reduce((groups, item) => {
-                                                                    const invoice = item.invoiceNo || 'Unknown';
-                                                                    if (!groups[invoice]) {
-                                                                        groups[invoice] = {
-                                                                            invoiceNo: invoice,
-                                                                            lcNo: item.lcNo || '',
-                                                                            date: item.date,
-                                                                            status: item.status,
-                                                                            items: [],
-                                                                            totalAmount: 0,
-                                                                            totalDiscount: 0,
-                                                                            totalPaid: 0,
-                                                                            totalQty: 0,
-                                                                            trucks: new Set()
-                                                                        };
-                                                                    }
-                                                                    groups[invoice].items.push(item);
-                                                                    groups[invoice].totalAmount += parseFloat(item.amount || 0);
-                                                                    groups[invoice].totalDiscount += parseFloat(item.discount || 0);
-                                                                    groups[invoice].totalPaid += parseFloat(item.paid || 0);
-                                                                    groups[invoice].totalQty += parseFloat(item.quantity || 0);
-                                                                    if (item.lcNo && !groups[invoice].lcNo) groups[invoice].lcNo = item.lcNo;
-                                                                    if (item.truck) groups[invoice].trucks.add(item.truck);
-                                                                    return groups;
-                                                                }, {})
-                                                            ).map(([invoiceNo, group], index) => {
+                                                        {(() => {
+                                                            const totalDesktopRows = isParty
+                                                                ? Math.max(groupedSalesHistoryEntries.length, selectedSalesPaymentRows.length)
+                                                                : groupedSalesHistoryEntries.length;
+
+                                                            if (totalDesktopRows === 0) {
+                                                                return (
+                                                                    <tr>
+                                                                        <td colSpan="11" className="px-4 py-8 text-left text-gray-400 font-medium italic">No sales history found matching filters</td>
+                                                                    </tr>
+                                                                );
+                                                            }
+
+                                                            return Array.from({ length: totalDesktopRows }).map((_, index) => {
+                                                                const entry = groupedSalesHistoryEntries[index];
+                                                                const selectedPayment = isParty ? selectedSalesPaymentRows[index] : null;
+
+                                                                if (!entry) {
+                                                                    return (
+                                                                        <tr key={`extra-payment-${selectedPayment?.dateKey || index}`} className="border-b border-gray-100 bg-white">
+                                                                            <td className="px-4 py-4 text-gray-400"><div className="flex items-center gap-2"><div className="w-4" />-</div></td>
+                                                                            <td className="px-4 py-4 text-gray-400">-</td>
+                                                                            <td className="px-4 py-4 text-gray-400">-</td>
+                                                                            <td className="px-4 py-4 text-gray-400">-</td>
+                                                                            <td className="px-4 py-4 text-gray-400">-</td>
+                                                                            <td className="px-4 py-4 text-gray-400">-</td>
+                                                                            <td className="px-4 py-4 text-gray-400">-</td>
+                                                                            <td className="px-4 py-4 text-gray-400">-</td>
+                                                                            <td className="px-4 py-4 text-left font-medium text-gray-700 whitespace-nowrap">{selectedPayment?.displayDate || '-'}</td>
+                                                                            <td className="px-4 py-4 text-left font-bold text-indigo-600 whitespace-nowrap">
+                                                                                {selectedPayment ? `৳${Number(selectedPayment.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}` : '-'}
+                                                                            </td>
+                                                                            <td className="px-4 py-4 text-left text-gray-400">-</td>
+                                                                        </tr>
+                                                                    );
+                                                                }
+
+                                                                const [invoiceNo, group] = entry;
                                                                 const isExpanded = expandedRows.includes(invoiceNo);
                                                                 const isMulti = group.items.length > 1;
                                                                 const toggleRow = () => {
@@ -3542,9 +3757,22 @@ const Customer = ({
                                                                                 ) : (group.items[0]?.rate ? `৳${parseFloat(group.items[0].rate).toLocaleString('en-US', { maximumFractionDigits: 2 })}` : (group.totalQty > 0 ? `৳${(group.totalAmount / group.totalQty).toFixed(2)}` : '-'))}
                                                                             </td>
                                                                             <td className="px-4 py-4 text-left font-black text-violet-700">৳{Number(group.totalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
-                                                                            <td className="px-4 py-4 text-left font-bold text-pink-600">৳{Number(group.totalDiscount || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
-                                                                            <td className="px-4 py-4 text-left font-bold text-teal-600">৳{Number(group.totalPaid || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
-                                                                            <td className="px-4 py-4 text-left font-bold text-orange-600">৳{Number(Math.max(0, group.totalAmount - group.totalDiscount - group.totalPaid) || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
+                                                                            {isParty ? (
+                                                                                <>
+                                                                                    <td className={`px-4 py-4 text-left whitespace-nowrap ${selectedPayment ? 'font-medium text-gray-700' : 'text-gray-400'}`}>
+                                                                                        {selectedPayment ? selectedPayment.displayDate : '-'}
+                                                                                    </td>
+                                                                                    <td className={`px-4 py-4 text-left whitespace-nowrap ${selectedPayment ? 'font-bold text-indigo-600' : 'text-gray-400'}`}>
+                                                                                        {selectedPayment ? `৳${Number(selectedPayment.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}` : '-'}
+                                                                                    </td>
+                                                                                </>
+                                                                            ) : (
+                                                                                <>
+                                                                                    <td className="px-4 py-4 text-left font-bold text-pink-600">৳{Number(group.totalDiscount || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
+                                                                                    <td className="px-4 py-4 text-left font-bold text-teal-600">৳{Number(group.totalPaid || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
+                                                                                    <td className="px-4 py-4 text-left font-bold text-orange-600">৳{Number(Math.max(0, group.totalAmount - group.totalDiscount - group.totalPaid) || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
+                                                                                </>
+                                                                            )}
                                                                             <td className="px-4 py-4 text-left">
                                                                                 <button
                                                                                     onClick={(e) => {
@@ -3597,53 +3825,33 @@ const Customer = ({
                                                                                 )}
                                                                                 <td className="px-4 py-3 text-left text-xs text-gray-500">৳{Number(item.rate || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
                                                                                 <td className="px-4 py-3 text-left text-xs font-bold text-violet-600">৳{Number(item.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
-                                                                                <td className="px-4 py-3 text-left text-xs font-bold text-pink-500">৳{Number(item.discount || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
-                                                                                <td className="px-4 py-3 text-left text-xs font-bold text-teal-500">৳{Number(item.paid || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
-                                                                                <td className="px-4 py-3 text-left text-xs font-bold text-orange-500">৳{Number(Math.max(0, parseFloat(item.amount || 0) - parseFloat(item.discount || 0) - parseFloat(item.paid || 0)) || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
+                                                                                {isParty ? (
+                                                                                    <>
+                                                                                        <td className="px-4 py-3"></td>
+                                                                                        <td className="px-4 py-3"></td>
+                                                                                    </>
+                                                                                ) : (
+                                                                                    <>
+                                                                                        <td className="px-4 py-3 text-left text-xs font-bold text-pink-500">৳{Number(item.discount || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
+                                                                                        <td className="px-4 py-3 text-left text-xs font-bold text-teal-500">৳{Number(item.paid || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
+                                                                                        <td className="px-4 py-3 text-left text-xs font-bold text-orange-500">৳{Number(Math.max(0, parseFloat(item.amount || 0) - parseFloat(item.discount || 0) - parseFloat(item.paid || 0)) || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
+                                                                                    </>
+                                                                                )}
                                                                                 <td className="px-4 py-3"></td>
                                                                             </tr>
                                                                         ))}
                                                                     </React.Fragment>
                                                                 );
-                                                            })
-                                                        ) : (
-                                                            <tr>
-                                                                <td colSpan={isParty ? "12" : "11"} className="px-4 py-8 text-left text-gray-400 font-medium italic">No sales history found matching filters</td>
-                                                            </tr>
-                                                        )}
+                                                            });
+                                                        })()}
                                                     </tbody>
                                                 </table>
 
                                                 {/* Mobile Sales History Card View */}
                                                 <div className="block md:hidden p-4 space-y-3">
-                                                    {filteredSalesHistory && filteredSalesHistory.length > 0 ? (
-                                                        Object.entries(
-                                                            filteredSalesHistory.reduce((groups, item) => {
-                                                                const invoice = item.invoiceNo || 'Unknown';
-                                                                if (!groups[invoice]) {
-                                                                    groups[invoice] = {
-                                                                        invoiceNo: invoice,
-                                                                        lcNo: item.lcNo || '',
-                                                                        date: item.date,
-                                                                        status: item.status,
-                                                                        items: [],
-                                                                        totalAmount: 0,
-                                                                        totalDiscount: 0,
-                                                                        totalPaid: 0,
-                                                                        totalQty: 0,
-                                                                        trucks: new Set()
-                                                                    };
-                                                                }
-                                                                groups[invoice].items.push(item);
-                                                                groups[invoice].totalAmount += parseFloat(item.amount || 0);
-                                                                groups[invoice].totalDiscount += parseFloat(item.discount || 0);
-                                                                groups[invoice].totalPaid += parseFloat(item.paid || 0);
-                                                                groups[invoice].totalQty += parseFloat(item.quantity || 0);
-                                                                if (item.lcNo && !groups[invoice].lcNo) groups[invoice].lcNo = item.lcNo;
-                                                                if (item.truck) groups[invoice].trucks.add(item.truck);
-                                                                return groups;
-                                                            }, {})
-                                                        ).map(([invoiceNo, group], index) => {
+                                                    {groupedSalesHistoryEntries.length > 0 || (isParty && selectedSalesPaymentRows.length > 0) ? (
+                                                        <>
+                                                        {groupedSalesHistoryEntries.map(([invoiceNo, group], index) => {
                                                             const isExpanded = expandedSalesHistoryCards === invoiceNo;
                                                             return (
                                                                 <div
@@ -3742,20 +3950,37 @@ const Customer = ({
                                                                                     <span className="text-gray-500">Amount:</span>
                                                                                     <span className="font-black text-violet-700">৳{Number(group.totalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</span>
                                                                                 </div>
-                                                                                {group.totalDiscount > 0 && (
-                                                                                    <div className="flex justify-between text-xs">
-                                                                                        <span className="text-gray-500">Discount:</span>
-                                                                                        <span className="font-bold text-pink-600">৳{Number(group.totalDiscount || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</span>
-                                                                                    </div>
+                                                                                {isParty ? (
+                                                                                    selectedSalesPaymentRows[index] && (
+                                                                                        <>
+                                                                                            <div className="flex justify-between text-xs">
+                                                                                                <span className="text-gray-500">Payment Date:</span>
+                                                                                                <span className="font-bold text-gray-800">{selectedSalesPaymentRows[index].displayDate}</span>
+                                                                                            </div>
+                                                                                            <div className="flex justify-between text-xs">
+                                                                                                <span className="text-gray-500">Payment Amount:</span>
+                                                                                                <span className="font-bold text-indigo-600">৳{Number(selectedSalesPaymentRows[index].amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</span>
+                                                                                            </div>
+                                                                                        </>
+                                                                                    )
+                                                                                ) : (
+                                                                                    <>
+                                                                                        {group.totalDiscount > 0 && (
+                                                                                            <div className="flex justify-between text-xs">
+                                                                                                <span className="text-gray-500">Discount:</span>
+                                                                                                <span className="font-bold text-pink-600">৳{Number(group.totalDiscount || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</span>
+                                                                                            </div>
+                                                                                        )}
+                                                                                        <div className="flex justify-between text-xs">
+                                                                                            <span className="text-gray-500">{viewData?.customerType === 'General Customer' ? 'Truck Fare:' : 'Paid:'}</span>
+                                                                                            <span className="font-bold text-teal-700">৳{Number(group.totalPaid || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</span>
+                                                                                        </div>
+                                                                                        <div className="flex justify-between text-xs">
+                                                                                            <span className="text-gray-500">Balance:</span>
+                                                                                            <span className="font-bold text-orange-700">৳{Number(Math.max(0, group.totalAmount - group.totalDiscount - group.totalPaid) || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</span>
+                                                                                        </div>
+                                                                                    </>
                                                                                 )}
-                                                                                <div className="flex justify-between text-xs">
-                                                                                    <span className="text-gray-500">{viewData?.customerType === 'General Customer' ? 'Truck Fare:' : 'Paid:'}</span>
-                                                                                    <span className="font-bold text-teal-700">৳{Number(group.totalPaid || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</span>
-                                                                                </div>
-                                                                                <div className="flex justify-between text-xs">
-                                                                                    <span className="text-gray-500">Balance:</span>
-                                                                                    <span className="font-bold text-orange-700">৳{Number(Math.max(0, group.totalAmount - group.totalDiscount - group.totalPaid) || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</span>
-                                                                                </div>
                                                                             </div>
                                                                         </div>
 
@@ -3790,7 +4015,21 @@ const Customer = ({
                                                                     </div>
                                                                 </div>
                                                             );
-                                                        })
+                                                        })}
+                                                        {isParty && selectedSalesPaymentRows.slice(groupedSalesHistoryEntries.length).map((paymentRow) => (
+                                                            <div key={`mobile-extra-payment-${paymentRow.dateKey}`} className="mobile-card">
+                                                                <div className="mobile-card-header">
+                                                                    <div>
+                                                                        <div className="text-[10px] font-bold text-blue-600 uppercase tracking-wider">Payment Date</div>
+                                                                        <div className="text-sm font-black text-gray-900">{paymentRow.displayDate}</div>
+                                                                    </div>
+                                                                    <span className="font-bold text-indigo-600">
+                                                                        ৳{Number(paymentRow.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+                                                                    </span>
+                                                                </div>
+                                                            </div>
+                                                        ))}
+                                                        </>
                                                     ) : (
                                                         <div className="py-8 text-left text-xs text-gray-400 font-medium italic">No sales history found matching filters</div>
                                                     )}
@@ -4778,7 +5017,7 @@ const Customer = ({
                         activeHistoryTab === 'purchase' ? filteredPurchaseHistory : activeHistoryTab === 'sales' ? filteredSalesHistory : activeHistoryTab === 'payment' ? filteredPaymentHistory : combinedHistory,
                         activeHistoryTab === 'purchase'
                             ? { totalAmount: purchaseTotalAmount, totalPaid: purchaseTotalPaid, totalDiscount: purchaseTotalDiscount, totalBalance: purchaseTotalBalance, openingBalance: 0, isFiltered }
-                            : { totalAmount, totalPaid: totalPaidCalculated, totalDiscount, totalBalance: totalDueCalculated, totalTruck, openingBalance, isFiltered },
+                            : { totalAmount, totalPaid: totalPaidCalculated, totalDiscount, totalBalance: totalDueCalculated, totalTruck, openingBalance, isFiltered, selectedSalesPaymentRows: isParty && activeHistoryTab === 'sales' ? selectedSalesPaymentRows : [] },
                         historyFilters,
                         activeHistoryTab
                     );
@@ -4789,7 +5028,7 @@ const Customer = ({
                         activeHistoryTab === 'purchase' ? filteredPurchaseHistory : activeHistoryTab === 'sales' ? filteredSalesHistory : activeHistoryTab === 'payment' ? filteredPaymentHistory : combinedHistory,
                         activeHistoryTab === 'purchase'
                             ? { totalAmount: purchaseTotalAmount, totalPaid: purchaseTotalPaid, totalDiscount: purchaseTotalDiscount, totalBalance: purchaseTotalBalance, openingBalance: 0, isFiltered }
-                            : { totalAmount, totalPaid: totalPaidCalculated, totalDiscount, totalBalance: totalDueCalculated, totalTruck, openingBalance, isFiltered },
+                            : { totalAmount, totalPaid: totalPaidCalculated, totalDiscount, totalBalance: totalDueCalculated, totalTruck, openingBalance, isFiltered, selectedSalesPaymentRows: isParty && activeHistoryTab === 'sales' ? selectedSalesPaymentRows : [] },
                         historyFilters,
                         activeHistoryTab
                     );
