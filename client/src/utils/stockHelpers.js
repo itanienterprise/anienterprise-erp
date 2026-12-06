@@ -413,7 +413,66 @@ export const reconcilePriceReportBrandList = (brandList, options = {}) => {
     });
 };
 
+const computeFilteredDamageQty = (damages, { stockFilters, stockSearchQuery, isWhFilter, endDate, isPreBaselineRecord, resolveProductName }) => {
+    if (!Array.isArray(damages)) return 0;
+    let total = 0;
+    damages.forEach(damage => {
+        if (isPreBaselineRecord && isPreBaselineRecord(damage.date, damage.createdAt)) return;
+        const dDate = (damage.date || damage.createdAt || '').split('T')[0];
+        if (endDate && dDate > endDate) return;
+
+        const rawProd = (damage.productName || damage.product || '').trim();
+        const dProdName = (resolveProductName ? resolveProductName(rawProd) : rawProd).trim().toLowerCase();
+        const dBrand = (damage.brand || 'No Brand').trim().toLowerCase();
+        const dWh = (damage.warehouse || '').trim().toLowerCase();
+
+        if (stockFilters?.productName) {
+            if (Array.isArray(stockFilters.productName)) {
+                if (stockFilters.productName.length > 0 && !stockFilters.productName.map(p => p.toLowerCase().trim()).includes(dProdName)) return;
+            } else if (typeof stockFilters.productName === 'string' && stockFilters.productName.trim() !== '') {
+                const selectedProds = stockFilters.productName.split(',').map(p => p.trim().toLowerCase());
+                if (!selectedProds.includes(dProdName)) return;
+            }
+        }
+        if (stockFilters?.brand) {
+            if (Array.isArray(stockFilters.brand)) {
+                if (stockFilters.brand.length > 0 && !stockFilters.brand.map(b => b.toLowerCase().trim()).includes(dBrand)) return;
+            } else if (typeof stockFilters.brand === 'string' && stockFilters.brand.trim() !== '') {
+                const selectedBrands = stockFilters.brand.split(',').map(b => b.trim().toLowerCase());
+                if (!selectedBrands.includes(dBrand)) return;
+            }
+        }
+        if (isWhFilter) {
+            const filterWH = stockFilters.warehouse.toLowerCase();
+            if (!dWh || (dWh !== filterWH && !dWh.includes(filterWH) && !filterWH.includes(dWh))) return;
+        }
+        if (stockFilters?.lcNo && !isLcMatch(damage.lcNo, stockFilters.lcNo)) return;
+        if (stockSearchQuery) {
+            const q = stockSearchQuery.toLowerCase();
+            const match = dProdName.includes(q) || rawProd.toLowerCase().includes(q) || dBrand.includes(q) || (damage.lcNo || '').toLowerCase().includes(q);
+            if (!match) return;
+        }
+
+        total += safeParse(damage.quantity);
+    });
+    return total;
+};
+
 export const calculateStockData = (stockRecords, stockFilters, stockSearchQuery = '', warehouseData = [], salesRecords = [], products = [], damages = [], activeBaseline = null, returnsList = []) => {
+    const resolveCatalogProductName = (rawName) => {
+        if (!rawName) return '';
+        const norm = String(rawName).trim().toLowerCase();
+        if (norm === 'wheat bran' || norm === 'wheat bran (feed grade)') return 'BRAN';
+        if (Array.isArray(products)) {
+            const match = products.find(p => {
+                const pName = (p.name || p.productName || '').trim().toLowerCase();
+                const ipName = (p.ipName || '').trim().toLowerCase();
+                return pName === norm || ipName === norm;
+            });
+            if (match) return (match.name || match.productName || '').trim();
+        }
+        return String(rawName).trim();
+    };
     const isPriceReport = Boolean(stockFilters && (stockFilters.reportType === 'price' || stockFilters.reportType === 'lc_price' || stockFilters.reportType === 'group' || stockFilters.showRate === true));
 
     const isWhFilter = stockFilters && stockFilters.warehouse &&
@@ -579,17 +638,14 @@ export const calculateStockData = (stockRecords, stockFilters, stockSearchQuery 
                 return rDate < baselineCutoffIso;
             };
 
-            let cumulativeDamageQty = 0;
-            if (Array.isArray(damages)) {
-                damages.forEach(damage => {
-                    if (isPreBaselineRecord(damage.date, damage.createdAt)) return;
-                    const dDate = damage.date || damage.createdAt || '';
-                    const dDateOnly = dDate.split('T')[0];
-                    const endDate = stockFilters?.endDate || '';
-                    if (endDate && dDateOnly > endDate) return;
-                    cumulativeDamageQty += safeParse(damage.quantity);
-                });
-            }
+            const cumulativeDamageQty = computeFilteredDamageQty(damages, {
+                stockFilters,
+                stockSearchQuery,
+                isWhFilter: false,
+                endDate: stockFilters?.endDate || '',
+                isPreBaselineRecord,
+                resolveProductName: resolveCatalogProductName
+            });
 
             return {
                 displayRecords,
@@ -611,24 +667,10 @@ export const calculateStockData = (stockRecords, stockFilters, stockSearchQuery 
         }
     }
 
-    const resolveCatalogProductName = (rawName) => {
-        if (!rawName) return '';
-        const norm = String(rawName).trim().toLowerCase();
-        if (norm === 'wheat bran' || norm === 'wheat bran (feed grade)') return 'BRAN';
-        if (Array.isArray(products)) {
-            const match = products.find(p => {
-                const pName = (p.name || p.productName || '').trim().toLowerCase();
-                const ipName = (p.ipName || '').trim().toLowerCase();
-                return pName === norm || ipName === norm;
-            });
-            if (match) return (match.name || match.productName || '').trim();
-        }
-        return String(rawName).trim();
-    };
-
     const resolveQuality = (pName, bName) => {
         if (!products || !Array.isArray(products)) return '-';
-        const targetP = products.find(p => (p.name || p.productName || '').trim().toLowerCase() === (pName || '').trim().toLowerCase());
+        const canonicalName = resolveCatalogProductName(pName).trim().toLowerCase();
+        const targetP = products.find(p => (p.name || p.productName || '').trim().toLowerCase() === canonicalName);
         if (!targetP) return '-';
         if (bName) {
             const targetB = (targetP.brands || []).find(b => (b.brand || '').trim().toLowerCase() === (bName || '').trim().toLowerCase());
@@ -642,7 +684,8 @@ export const calculateStockData = (stockRecords, stockFilters, stockSearchQuery 
         const direct = safeParse(directSize);
         if (direct > 0) return direct;
         if (!products || !Array.isArray(products)) return 30;
-        const targetP = products.find(p => (p.name || p.productName || '').trim().toLowerCase() === (pName || '').trim().toLowerCase());
+        const canonicalName = resolveCatalogProductName(pName).trim().toLowerCase();
+        const targetP = products.find(p => (p.name || p.productName || '').trim().toLowerCase() === canonicalName);
         if (!targetP) return 30;
         if (bName) {
             const targetB = (targetP.brands || []).find(b => (b.brand || '').trim().toLowerCase() === (bName || '').trim().toLowerCase());
@@ -961,6 +1004,7 @@ export const calculateStockData = (stockRecords, stockFilters, stockSearchQuery 
 
         if (isStockPreBaseline(item)) return;
 
+        const catalogProdName = resolveCatalogProductName(item.productName || item.product);
         if (item.brandEntries && item.brandEntries.length > 0) {
             item.brandEntries.forEach((entry, idx) => {
                 const uniqueId = `${item._id}_brand_${idx}`;
@@ -972,10 +1016,10 @@ export const calculateStockData = (stockRecords, stockFilters, stockSearchQuery 
                     _id: uniqueId,
                     brand: entry.brand || item.brand || '',
                     quality: (() => {
-                        const rq = resolveQuality(item.productName || item.product, entry.brand || item.brand);
+                        const rq = resolveQuality(catalogProdName, entry.brand || item.brand);
                         return rq !== '-' ? rq : (entry.quality || item.quality || '-');
                     })(),
-                    productName: resolveCatalogProductName(item.productName || item.product),
+                    productName: catalogProdName,
                     warehouse: item.warehouse || item.whName || '',
                     quantity: safeParse(entry.quantity ?? item.quantity),
                     packet: safeParse(entry.packet ?? item.packet),
@@ -993,13 +1037,13 @@ export const calculateStockData = (stockRecords, stockFilters, stockSearchQuery 
             if (seenRecords.has(item._id)) return;
             seenRecords.add(item._id);
             const q = (() => {
-                const rq = resolveQuality(item.productName || item.product, item.brand);
+                const rq = resolveQuality(catalogProdName, item.brand);
                 return rq !== '-' ? rq : (item.quality || '-');
             })();
             rawExpanded.push({
                 ...item,
                 recordType: 'stock',
-                productName: resolveCatalogProductName(item.productName || item.product),
+                productName: catalogProdName,
                 quality: q,
                 purchasedPrice: safeParse(item.purchasedPrice ?? item.rate),
                 // InHouse quantity is already net (Quantity - Shortage)
@@ -1009,43 +1053,55 @@ export const calculateStockData = (stockRecords, stockFilters, stockSearchQuery 
         }
     });
 
-    // Build Map of LC / Product / Brand -> Rate from primary stock records and baseline records
+    // Build Map of LC / Product / Brand -> Rate from primary stock records and baseline records (weighted avg when multiple lots share an LC+product+brand)
     const lcRateMap = {};
+    const lcRateAccum = {};
+    const recordLcRate = (itemLc, pKey, bKey, price, weightQty) => {
+        if (price <= 0) return;
+        const w = weightQty > 0 ? weightQty : 0;
+        const keys = [];
+        if (itemLc && itemLc !== '-') keys.push(`${itemLc}_${pKey}_${bKey}`);
+        if (pKey && bKey) keys.push(`${pKey}_${bKey}`);
+        if (itemLc && itemLc !== '-') keys.push(itemLc);
+        keys.forEach((k, idx) => {
+            // Weighted average for specific (LC+product+brand) and (product+brand) keys; direct fallback for generic LC key
+            if (idx < 2 && w > 0) {
+                if (!lcRateAccum[k]) lcRateAccum[k] = { cost: 0, qty: 0 };
+                lcRateAccum[k].cost += price * w;
+                lcRateAccum[k].qty += w;
+                lcRateMap[k] = lcRateAccum[k].cost / lcRateAccum[k].qty;
+            } else if (!(k in lcRateAccum) || lcRateAccum[k].qty === 0) {
+                lcRateMap[k] = price;
+            }
+        });
+    };
+
     if (isBaselineApplicable && Array.isArray(activeBaseline.snapshotRecords)) {
         activeBaseline.snapshotRecords.forEach(snap => {
             const itemLc = (snap.lcNo || '').trim().toLowerCase();
-            const pKey = (snap.productName || snap.product || '').trim().toLowerCase();
+            const pKey = resolveCatalogProductName(snap.productName || snap.product || '').trim().toLowerCase();
             const bKey = (snap.brand || '').trim().toLowerCase();
             const price = safeParse(snap.purchasedPrice ?? snap.rate);
-            if (price > 0) {
-                if (itemLc && itemLc !== '-') lcRateMap[`${itemLc}_${pKey}_${bKey}`] = price;
-                if (pKey && bKey) lcRateMap[`${pKey}_${bKey}`] = price;
-                if (itemLc && itemLc !== '-') lcRateMap[itemLc] = price;
-            }
+            const qty = safeParse(snap.inHouseQuantity ?? snap.quantity);
+            recordLcRate(itemLc, pKey, bKey, price, qty);
         });
     }
 
     (stockRecords || []).forEach(item => {
         const itemLc = (item.lcNo || '').trim().toLowerCase();
-        const pKey = (item.productName || item.product || '').trim().toLowerCase();
+        const pKey = resolveCatalogProductName(item.productName || item.product || '').trim().toLowerCase();
         if (item.brandEntries && item.brandEntries.length > 0) {
             item.brandEntries.forEach(be => {
                 const bKey = (be.brand || item.brand || '').trim().toLowerCase();
                 const price = safeParse(be.purchasedPrice ?? item.purchasedPrice ?? be.rate ?? item.rate);
-                if (price > 0) {
-                    if (itemLc && itemLc !== '-') lcRateMap[`${itemLc}_${pKey}_${bKey}`] = price;
-                    if (pKey && bKey) lcRateMap[`${pKey}_${bKey}`] = price;
-                    if (itemLc && itemLc !== '-') lcRateMap[itemLc] = price;
-                }
+                const qty = safeParse(be.inHouseQuantity ?? be.quantity ?? item.inHouseQuantity ?? item.quantity);
+                recordLcRate(itemLc, pKey, bKey, price, qty);
             });
         } else {
             const bKey = (item.brand || '').trim().toLowerCase();
             const price = safeParse(item.purchasedPrice ?? item.rate);
-            if (price > 0) {
-                if (itemLc && itemLc !== '-') lcRateMap[`${itemLc}_${pKey}_${bKey}`] = price;
-                if (pKey && bKey) lcRateMap[`${pKey}_${bKey}`] = price;
-                if (itemLc && itemLc !== '-') lcRateMap[itemLc] = price;
-            }
+            const qty = safeParse(item.inHouseQuantity ?? item.quantity);
+            recordLcRate(itemLc, pKey, bKey, price, qty);
         }
     });
 
@@ -1053,7 +1109,7 @@ export const calculateStockData = (stockRecords, stockFilters, stockSearchQuery 
         const directPrice = safeParse(whItem.purchasedPrice ?? whItem.rate);
         if (directPrice > 0) return directPrice;
         const itemLc = (whItem.lcNo || '').trim().toLowerCase();
-        const pKey = (whItem.productName || whItem.product || '').trim().toLowerCase();
+        const pKey = resolveCatalogProductName(whItem.productName || whItem.product || '').trim().toLowerCase();
         const bKey = (whItem.brand || '').trim().toLowerCase();
         if (itemLc && itemLc !== '-') {
             return lcRateMap[`${itemLc}_${pKey}_${bKey}`] || lcRateMap[itemLc] || 0;
@@ -1444,7 +1500,7 @@ export const calculateStockData = (stockRecords, stockFilters, stockSearchQuery 
 
                 const isBeforeDamage = startDate && dDate < startDate;
 
-                const dProdName = (damage.productName || damage.product || '').trim().toLowerCase();
+                const dProdName = resolveCatalogProductName(damage.productName || damage.product || '').trim().toLowerCase();
                 const dBrand = (damage.brand || 'No Brand').trim().toLowerCase();
                 const dWh = (damage.warehouse || '').trim().toLowerCase();
 
@@ -1642,7 +1698,7 @@ export const calculateStockData = (stockRecords, stockFilters, stockSearchQuery 
                         const dDate = (damage.date || '').split('T')[0];
                         if (endDate && dDate > endDate) return;
                         const isBefore = startDate && dDate < startDate;
-                        const dProdName = (damage.productName || '').trim().toLowerCase();
+                        const dProdName = resolveCatalogProductName(damage.productName || '').trim().toLowerCase();
                         const dBrand = (damage.brand || 'No Brand').trim().toLowerCase();
                         const dWh = (damage.warehouse || '').trim().toLowerCase();
                         if (dProdName === sProdName.toLowerCase() && dBrand === normBrand) {
@@ -1937,46 +1993,14 @@ export const calculateStockData = (stockRecords, stockFilters, stockSearchQuery 
     }).filter(Boolean);
 
     // Calculate cumulative damage quantity matching active filters up to endDate
-    let cumulativeDamageQty = 0;
-    if (Array.isArray(damages)) {
-        damages.forEach(damage => {
-            const dDate = (damage.date || damage.createdAt || '').split('T')[0];
-            if (endDate && dDate > endDate) return;
-
-            const dProdName = (damage.productName || damage.product || '').trim().toLowerCase();
-            const dBrand = (damage.brand || 'No Brand').trim().toLowerCase();
-            const dWh = (damage.warehouse || '').trim().toLowerCase();
-
-            if (stockFilters.productName) {
-                if (Array.isArray(stockFilters.productName)) {
-                    if (stockFilters.productName.length > 0 && !stockFilters.productName.map(p => p.toLowerCase().trim()).includes(dProdName)) return;
-                } else if (typeof stockFilters.productName === 'string' && stockFilters.productName.trim() !== '') {
-                    const selectedProds = stockFilters.productName.split(',').map(p => p.trim().toLowerCase());
-                    if (!selectedProds.includes(dProdName)) return;
-                }
-            }
-            if (stockFilters.brand) {
-                if (Array.isArray(stockFilters.brand)) {
-                    if (stockFilters.brand.length > 0 && !stockFilters.brand.map(b => b.toLowerCase().trim()).includes(dBrand)) return;
-                } else if (typeof stockFilters.brand === 'string' && stockFilters.brand.trim() !== '') {
-                    const selectedBrands = stockFilters.brand.split(',').map(b => b.trim().toLowerCase());
-                    if (!selectedBrands.includes(dBrand)) return;
-                }
-            }
-            if (isWhFilter) {
-                const filterWH = stockFilters.warehouse.toLowerCase();
-                if (!dWh || (dWh !== filterWH && !dWh.includes(filterWH) && !filterWH.includes(dWh))) return;
-            }
-            if (stockFilters.lcNo && !isLcMatch(damage.lcNo, stockFilters.lcNo)) return;
-            if (stockSearchQuery) {
-                const q = stockSearchQuery.toLowerCase();
-                const match = dProdName.includes(q) || dBrand.includes(q) || (damage.lcNo || '').toLowerCase().includes(q);
-                if (!match) return;
-            }
-
-            cumulativeDamageQty += safeParse(damage.quantity);
-        });
-    }
+    const cumulativeDamageQty = computeFilteredDamageQty(damages, {
+        stockFilters,
+        stockSearchQuery,
+        isWhFilter,
+        endDate,
+        isPreBaselineRecord,
+        resolveProductName: resolveCatalogProductName
+    });
 
     return {
         displayRecords: filteredDisplayRecords,

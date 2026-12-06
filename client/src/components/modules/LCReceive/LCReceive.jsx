@@ -55,6 +55,28 @@ export const getLCReceiveGroupKey = (item) => {
     return `${date}__${lc}__${wh}__${port}__${imp}__${exp}__${boe}__${indCnF}__${bdCnF}`;
 };
 
+const getCogCostingDetails = (matchedCog) => {
+    if (!matchedCog) return { price: '', qty: '' };
+    const billSum = matchedCog.totalBill !== undefined ? matchedCog.totalBill : ((parseFloat(matchedCog.amount) || 0) + (parseFloat(matchedCog.indTruckFare) || 0) + (parseFloat(matchedCog.slofCf) || 0));
+    const rebatePct = matchedCog.rebate !== undefined ? matchedCog.rebate : (matchedCog.redate !== undefined ? matchedCog.redate : '2.9');
+    const rebateVal = matchedCog.rebateAmount !== undefined ? matchedCog.rebateAmount : (matchedCog.redateAmount !== undefined ? matchedCog.redateAmount : ((billSum * (parseFloat(rebatePct) || 0)) / 100));
+    const netBillVal = matchedCog.netBill !== undefined ? matchedCog.netBill : (billSum - rebateVal);
+    const qtyVal = parseFloat(matchedCog.quantity) || 0;
+    const rateKgVal = qtyVal ? (netBillVal / qtyVal) : 0;
+    const dollarRateVal = parseFloat(matchedCog.rsToDollar) || 0;
+    const rateKgUsdVal = dollarRateVal ? (rateKgVal / dollarRateVal) : 0;
+    const bdtRateVal = parseFloat(matchedCog.dollarRateBdt) || 0;
+    const rateKgBdtVal = rateKgUsdVal * bdtRateVal;
+    const cfExpVal = parseFloat(matchedCog.cfOtherExpense !== undefined ? matchedCog.cfOtherExpense : '9') || 0;
+    const costingKgVal = rateKgBdtVal + cfExpVal;
+
+    const finalPrice = matchedCog.costingKg || costingKgVal || 0;
+    return {
+        price: Number(finalPrice).toFixed(2),
+        qty: qtyVal
+    };
+};
+
 const ViewDetailsModal = ({ data, costOfGoods = [], employeesMap = {}, onClose }) => {
     if (!data) return null;
 
@@ -1618,28 +1640,6 @@ function LCReceive({
                 ...summaries
             };
         });
-    };
-
-    const getCogCostingDetails = (matchedCog) => {
-        if (!matchedCog) return { price: '', qty: '' };
-        const billSum = matchedCog.totalBill !== undefined ? matchedCog.totalBill : ((parseFloat(matchedCog.amount) || 0) + (parseFloat(matchedCog.indTruckFare) || 0) + (parseFloat(matchedCog.slofCf) || 0));
-        const rebatePct = matchedCog.rebate !== undefined ? matchedCog.rebate : (matchedCog.redate !== undefined ? matchedCog.redate : '2.9');
-        const rebateVal = matchedCog.rebateAmount !== undefined ? matchedCog.rebateAmount : (matchedCog.redateAmount !== undefined ? matchedCog.redateAmount : ((billSum * (parseFloat(rebatePct) || 0)) / 100));
-        const netBillVal = matchedCog.netBill !== undefined ? matchedCog.netBill : (billSum - rebateVal);
-        const qtyVal = parseFloat(matchedCog.quantity) || 0;
-        const rateKgVal = qtyVal ? (netBillVal / qtyVal) : 0;
-        const dollarRateVal = parseFloat(matchedCog.rsToDollar) || 0;
-        const rateKgUsdVal = dollarRateVal ? (rateKgVal / dollarRateVal) : 0;
-        const bdtRateVal = parseFloat(matchedCog.dollarRateBdt) || 0;
-        const rateKgBdtVal = rateKgUsdVal * bdtRateVal;
-        const cfExpVal = parseFloat(matchedCog.cfOtherExpense !== undefined ? matchedCog.cfOtherExpense : '9') || 0;
-        const costingKgVal = rateKgBdtVal + cfExpVal;
-
-        const finalPrice = matchedCog.costingKg || costingKgVal || 0;
-        return {
-            price: Number(finalPrice).toFixed(2),
-            qty: qtyVal
-        };
     };
 
     const handleBrandEntryChange = (pIndex, bIndex, field, value, selectedInvoiceObj = null) => {

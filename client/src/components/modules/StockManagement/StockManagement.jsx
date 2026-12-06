@@ -3698,7 +3698,7 @@ const StockManagement = ({
                             {
                                 label: 'TOTAL BAG',
                                 show: showBag,
-                                value: `${(totalOpeningPktWhole || 0).toLocaleString('en-US')}`,
+                                value: `${(totalOpeningPktWhole || 0).toLocaleString('en-US')} - ${Math.round(totalOpeningPktRemainder || 0).toLocaleString('en-US')} ${unit}`,
                                 bgColor: 'bg-blue-50/50', borderColor: 'border-blue-100', textColor: 'text-blue-700', labelColor: 'text-blue-600'
                             },
                             {
