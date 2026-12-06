@@ -6365,10 +6365,10 @@ export const generateCustomerHistoryPDF = async (customer, historyData, summary,
                     0: { halign: 'center', cellWidth: 8 },    // SL
                     1: { cellWidth: 19, halign: 'center' },   // Date
                     2: { cellWidth: 18 },                     // Invoice No
-                    3: { cellWidth: 14 },                     // LC No (last 5 digits)
+                    3: { cellWidth: 12 },                     // LC No (last 5 digits)
                     4: { cellWidth: 28 },                     // Product (single line)
                     5: { halign: 'center', cellWidth: 11 },   // Truck
-                    6: { halign: 'right', cellWidth: 15 },    // Qty(kg)
+                    6: { halign: 'right', cellWidth: 18 },    // Qty(kg)
                     7: { halign: 'right', cellWidth: 20 },    // Rate(TK)
                     8: { halign: 'right', cellWidth: 25 },    // Amount
                     9: { halign: 'center', cellWidth: 20 },   // Payment Date
