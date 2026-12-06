@@ -5750,25 +5750,39 @@ export const generateCustomerHistoryPDF = async (customer, historyData, summary,
 
         // --- Info Row ---
         let yPos = infoStartY;
-        doc.setFontSize(10);
+        const infoValOffset = isParty ? 21 : 25;
+        doc.setFontSize(isParty ? 9 : 10);
         doc.setFont('helvetica', 'bold');
         doc.text("Company:", margin, yPos);
         doc.setFont('helvetica', 'normal');
-        doc.text(customer.companyName || '-', margin + 25, yPos);
+        const companyText = customer.companyName || '-';
+        if (isParty) {
+            const companyLines = doc.splitTextToSize(companyText, 42);
+            doc.text(companyLines, margin + infoValOffset, yPos);
+            if (companyLines.length > 1) yPos += (companyLines.length - 1) * 4;
+        } else {
+            doc.text(companyText, margin + infoValOffset, yPos);
+        }
 
         if (customer.customerName && customer.customerName !== customer.companyName) {
             yPos += 5;
             doc.setFont('helvetica', 'bold');
             doc.text("Customer:", margin, yPos);
             doc.setFont('helvetica', 'normal');
-            doc.text(customer.customerName, margin + 25, yPos);
+            if (isParty) {
+                const custLines = doc.splitTextToSize(customer.customerName, 42);
+                doc.text(custLines, margin + infoValOffset, yPos);
+                if (custLines.length > 1) yPos += (custLines.length - 1) * 4;
+            } else {
+                doc.text(customer.customerName, margin + infoValOffset, yPos);
+            }
         }
 
         yPos += 5;
         doc.setFont('helvetica', 'bold');
         doc.text("Contact:", margin, yPos);
         doc.setFont('helvetica', 'normal');
-        doc.text(customer.phone || '-', margin + 25, yPos);
+        doc.text(customer.phone || '-', margin + infoValOffset, yPos);
 
         if (filters.startDate || filters.endDate) {
             yPos += 5;
@@ -5777,7 +5791,7 @@ export const generateCustomerHistoryPDF = async (customer, historyData, summary,
             doc.setFont('helvetica', 'normal');
             const start = filters.startDate ? formatDate(filters.startDate) : 'Start';
             const end = filters.endDate ? formatDate(filters.endDate) : 'Present';
-            doc.text(`${start} to ${end}`, margin + 25, yPos);
+            doc.text(`${start} to ${end}`, margin + infoValOffset, yPos);
         }
 
         const dateStr = formatDate(new Date().toISOString().split('T')[0]);
@@ -6311,7 +6325,7 @@ export const generateCustomerHistoryPDF = async (customer, historyData, summary,
             if (isParty) {
                 // Centered Summary Card for Border Customer Sales History
                 const cardY = 38;
-                const cardWidth = 74;
+                const cardWidth = 68;
                 const cardHeight = 23;
                 const cardX = (pageWidth - cardWidth) / 2;
 
@@ -6328,26 +6342,26 @@ export const generateCustomerHistoryPDF = async (customer, historyData, summary,
                 let currentCardY = cardY + 1;
 
                 currentCardY += cardLineHeight;
-                doc.text("TOTAL TRUCK", cardX + 4, currentCardY);
-                doc.text(":", cardX + 35, currentCardY);
-                doc.text(totalTrucksCount.toLocaleString('en-US'), cardX + 38, currentCardY);
+                doc.text("TOTAL TRUCK", cardX + 3, currentCardY);
+                doc.text(":", cardX + 31, currentCardY);
+                doc.text(totalTrucksCount.toLocaleString('en-US'), cardX + 34, currentCardY);
 
                 currentCardY += cardLineHeight;
-                doc.text("TOTAL AMOUNT", cardX + 4, currentCardY);
-                doc.text(":", cardX + 35, currentCardY);
-                doc.text(totalAmt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), cardX + 38, currentCardY);
+                doc.text("TOTAL AMOUNT", cardX + 3, currentCardY);
+                doc.text(":", cardX + 31, currentCardY);
+                doc.text(totalAmt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), cardX + 34, currentCardY);
 
                 currentCardY += cardLineHeight;
-                doc.text("PAID AMOUNT", cardX + 4, currentCardY);
-                doc.text(":", cardX + 35, currentCardY);
-                doc.text(totalSelectedPaymentAmt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), cardX + 38, currentCardY);
+                doc.text("PAID AMOUNT", cardX + 3, currentCardY);
+                doc.text(":", cardX + 31, currentCardY);
+                doc.text(totalSelectedPaymentAmt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), cardX + 34, currentCardY);
 
                 currentCardY += cardLineHeight;
-                doc.text("BALANCE", cardX + 4, currentCardY);
-                doc.text(":", cardX + 35, currentCardY);
-                doc.text(salesBalanceAmt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), cardX + 38, currentCardY);
+                doc.text("BALANCE", cardX + 3, currentCardY);
+                doc.text(":", cardX + 31, currentCardY);
+                doc.text(salesBalanceAmt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), cardX + 34, currentCardY);
 
-                tableStartY = Math.max(yPos + 10, cardY + cardHeight + 4);
+                tableStartY = Math.max(yPos + 8, cardY + cardHeight + 4);
             }
 
             const headers = isParty
