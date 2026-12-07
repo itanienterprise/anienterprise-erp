@@ -618,12 +618,21 @@ const PayToCustomer = ({
                         d = { ...bank.data, _id: bank._id };
                     }
                 }
-                const branches = d.branches || [{
-                    branch: d.branch,
-                    accountName: d.accountName,
-                    accountNo: d.accountNo
-                }];
-                return { ...d, branches };
+                const rawBranches = Array.isArray(d.branches) && d.branches.length > 0
+                    ? d.branches
+                    : [{
+                        branch: d.branch,
+                        accountName: d.accountName,
+                        accountNo: d.accountNo
+                    }];
+                const normalizedBranches = rawBranches
+                    .filter(br => br && ((br.branch || '').trim() || (br.accountNo || d.accountNo || '').trim()))
+                    .map(br => ({
+                        branch: (br.branch || '').trim(),
+                        accountName: (br.accountName || d.accountName || '').trim(),
+                        accountNo: (br.accountNo || d.accountNo || '').trim()
+                    }));
+                return { ...d, branches: normalizedBranches };
             });
             const filteredBanks = decryptedBanks.filter(bank => !bank.isIndian);
 
@@ -631,20 +640,24 @@ const PayToCustomer = ({
             filteredBanks.forEach(b => {
                 const name = (b.bankName || '').trim();
                 if (!name) return;
-                if (!bankMap.has(name)) {
-                    bankMap.set(name, {
+                const key = name.toLowerCase();
+                if (!bankMap.has(key)) {
+                    bankMap.set(key, {
                         ...b,
                         bankName: name,
-                        branches: Array.isArray(b.branches) ? [...b.branches] : []
-                    });
-                } else {
-                    const existing = bankMap.get(name);
-                    (b.branches || []).forEach(br => {
-                        if (br && br.branch && !existing.branches.some(e => (e.branch || '').trim() === (br.branch || '').trim())) {
-                            existing.branches.push(br);
-                        }
+                        branches: []
                     });
                 }
+                const existing = bankMap.get(key);
+                (b.branches || []).forEach(br => {
+                    const brKey = `${(br.branch || '').toLowerCase()}|${(br.accountNo || '').toLowerCase()}|${(br.accountName || '').toLowerCase()}`;
+                    const alreadyExists = existing.branches.some(e =>
+                        `${(e.branch || '').toLowerCase()}|${(e.accountNo || '').toLowerCase()}|${(e.accountName || '').toLowerCase()}` === brKey
+                    );
+                    if (!alreadyExists) {
+                        existing.branches.push(br);
+                    }
+                });
             });
 
             setBanks(Array.from(bankMap.values()));
@@ -3472,7 +3485,29 @@ const PayToCustomer = ({
                                                                                 type="button"
                                                                                 onMouseDown={(e) => {
                                                                                     e.preventDefault();
-                                                                                    updatePaymentItem(item.id, { bankName: bank.bankName });
+                                                                                    const bankAccounts = (bank.branches || []).filter(br => (br.accountNo || '').trim());
+                                                                                    const uniqueAccounts = [];
+                                                                                    const seenAcc = new Set();
+                                                                                    bankAccounts.forEach(br => {
+                                                                                        const accKey = br.accountNo.trim().toLowerCase();
+                                                                                        if (!seenAcc.has(accKey)) {
+                                                                                            seenAcc.add(accKey);
+                                                                                            uniqueAccounts.push(br);
+                                                                                        }
+                                                                                    });
+                                                                                    if (uniqueAccounts.length === 1) {
+                                                                                        updatePaymentItem(item.id, {
+                                                                                            bankName: bank.bankName,
+                                                                                            accountNo: uniqueAccounts[0].accountNo || '',
+                                                                                            branch: uniqueAccounts[0].branch || ''
+                                                                                        });
+                                                                                    } else {
+                                                                                        updatePaymentItem(item.id, {
+                                                                                            bankName: bank.bankName,
+                                                                                            accountNo: '',
+                                                                                            branch: ''
+                                                                                        });
+                                                                                    }
                                                                                     setActiveDropdown(null);
                                                                                 }}
                                                                                 className={`w-full px-4 py-2 text-left text-xs font-semibold hover:bg-blue-50 transition-colors flex items-center justify-between cursor-pointer ${item.bankName === bank.bankName ? 'bg-blue-50/70 text-blue-700' : 'text-gray-700'}`}
@@ -3490,6 +3525,100 @@ const PayToCustomer = ({
                                                     )}
                                                 </div>
 
+                                                <div className="space-y-2 relative" data-dropdown-id={`account-${item.id}`}>
+                                                    <label className="text-sm font-medium text-blue-700/70 ml-1 text-[11px] uppercase tracking-tighter">
+                                                        {item.method === 'Mobile Banking' ? 'Ref/Phone' : (item.method === 'Cheque' ? 'Account/Cheque' : 'Account No')}
+                                                    </label>
+                                                    {item.method === 'Mobile Banking' ? (
+                                                        <input
+                                                            type="text"
+                                                            placeholder="Number..."
+                                                            value={item.accountNo || ''}
+                                                            onChange={(e) => updatePaymentItem(item.id, { accountNo: e.target.value })}
+                                                            className="payment-form-input border-blue-200/50 bg-white/50 text-sm py-2"
+                                                        />
+                                                    ) : (
+                                                        <div className="relative">
+                                                            <input
+                                                                type="text"
+                                                                placeholder="Select or Type Account No..."
+                                                                value={item.accountNo || ''}
+                                                                onChange={(e) => {
+                                                                    updatePaymentItem(item.id, { accountNo: e.target.value });
+                                                                    setActiveDropdown(`account-${item.id}`);
+                                                                }}
+                                                                onFocus={() => setActiveDropdown(`account-${item.id}`)}
+                                                                className="payment-form-input pr-8 border-blue-200/50 bg-white/50 text-sm py-2"
+                                                                autoComplete="off"
+                                                            />
+                                                            <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none">
+                                                                <ChevronDownIcon className={`w-3.5 h-3.5 text-gray-400 transition-transform duration-200 ${activeDropdown === `account-${item.id}` ? 'rotate-180' : ''}`} />
+                                                            </div>
+                                                            {activeDropdown === `account-${item.id}` && (
+                                                                <div className="absolute z-[140] left-0 right-0 mt-2 bg-white border border-gray-100 rounded-xl shadow-2xl max-h-52 overflow-y-auto py-1 animate-in slide-in-from-top-2 duration-200">
+                                                                    {(() => {
+                                                                        const foundBank = banks.find(b => (b.bankName || '').trim().toLowerCase() === (item.bankName || '').trim().toLowerCase());
+                                                                        if (!item.bankName || !foundBank) {
+                                                                            return <div className="px-4 py-2.5 text-left text-xs text-gray-400 font-medium">{item.bankName ? 'Type custom account number' : 'Select a bank first'}</div>;
+                                                                        }
+                                                                        const seenAcc = new Set();
+                                                                        const allAccounts = [];
+                                                                        (foundBank.branches || []).forEach(br => {
+                                                                            const accNo = (br.accountNo || '').trim();
+                                                                            if (!accNo) return;
+                                                                            const key = accNo.toLowerCase();
+                                                                            if (seenAcc.has(key)) return;
+                                                                            seenAcc.add(key);
+                                                                            allAccounts.push({
+                                                                                accountNo: accNo,
+                                                                                branch: (br.branch || '').trim(),
+                                                                                accountName: (br.accountName || '').trim()
+                                                                            });
+                                                                        });
+                                                                        const query = (item.accountNo || '').trim().toLowerCase();
+                                                                        const isExactMatch = query && allAccounts.some(a => a.accountNo.toLowerCase() === query);
+                                                                        const filteredAccounts = (!query || isExactMatch)
+                                                                            ? allAccounts
+                                                                            : allAccounts.filter(a =>
+                                                                                a.accountNo.toLowerCase().includes(query) ||
+                                                                                a.branch.toLowerCase().includes(query) ||
+                                                                                a.accountName.toLowerCase().includes(query)
+                                                                            );
+                                                                        if (filteredAccounts.length === 0) {
+                                                                            return <div className="px-4 py-2.5 text-left text-xs text-gray-400 font-medium">Type custom account number</div>;
+                                                                        }
+                                                                        return filteredAccounts.map((acc, ai) => (
+                                                                            <button
+                                                                                key={`${acc.accountNo}-${ai}`}
+                                                                                type="button"
+                                                                                onMouseDown={(e) => {
+                                                                                    e.preventDefault();
+                                                                                    updatePaymentItem(item.id, {
+                                                                                        accountNo: acc.accountNo,
+                                                                                        branch: acc.branch || item.branch
+                                                                                    });
+                                                                                    setActiveDropdown(null);
+                                                                                }}
+                                                                                className={`w-full px-4 py-2 text-left text-xs font-semibold hover:bg-blue-50 transition-colors flex items-center justify-between gap-2 cursor-pointer ${item.accountNo === acc.accountNo ? 'bg-blue-50/70 text-blue-700' : 'text-gray-700'}`}
+                                                                            >
+                                                                                <div className="flex flex-col min-w-0">
+                                                                                    <span className="truncate">{acc.accountNo}</span>
+                                                                                    {(acc.branch || acc.accountName) && (
+                                                                                        <span className="text-[10px] font-medium text-gray-400 truncate">
+                                                                                            {[acc.branch, acc.accountName].filter(Boolean).join(' • ')}
+                                                                                        </span>
+                                                                                    )}
+                                                                                </div>
+                                                                                {item.accountNo === acc.accountNo && <CheckIcon className="w-3.5 h-3.5 text-blue-600 shrink-0" />}
+                                                                            </button>
+                                                                        ));
+                                                                    })()}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    )}
+                                                </div>
+
                                                 {item.method !== 'Mobile Banking' && (
                                                     <div className="space-y-2 relative" data-dropdown-id={`branch-${item.id}`}>
                                                         <label className="text-sm font-medium text-blue-700/70 ml-1 text-[11px] uppercase tracking-tighter">Branch</label>
@@ -3498,7 +3627,10 @@ const PayToCustomer = ({
                                                                 type="text"
                                                                 placeholder="Type or Select Branch..."
                                                                 value={item.branch || ''}
-                                                                onChange={(e) => updatePaymentItem(item.id, { branch: e.target.value })}
+                                                                onChange={(e) => {
+                                                                    updatePaymentItem(item.id, { branch: e.target.value });
+                                                                    setActiveDropdown(`branch-${item.id}`);
+                                                                }}
                                                                 onFocus={() => setActiveDropdown(`branch-${item.id}`)}
                                                                 className="payment-form-input pr-8 text-sm py-2 bg-white/50 border-blue-200/50"
                                                                 autoComplete="off"
@@ -3511,7 +3643,21 @@ const PayToCustomer = ({
                                                             <div className="absolute z-[140] left-0 right-0 mt-2 bg-white border border-gray-100 rounded-xl shadow-2xl max-h-52 overflow-y-auto py-1 animate-in slide-in-from-top-2 duration-200">
                                                                 {(() => {
                                                                     const foundBank = banks.find(b => (b.bankName || '').trim().toLowerCase() === (item.bankName || '').trim().toLowerCase());
-                                                                    const availableBranches = (foundBank?.branches || []).filter(br => (br.branch || '').toLowerCase().includes((item.branch || '').toLowerCase()));
+                                                                    const seenBranches = new Set();
+                                                                    const uniqueBranches = [];
+                                                                    (foundBank?.branches || []).forEach(br => {
+                                                                        const brName = (br.branch || '').trim();
+                                                                        if (!brName) return;
+                                                                        const key = brName.toLowerCase();
+                                                                        if (seenBranches.has(key)) return;
+                                                                        seenBranches.add(key);
+                                                                        uniqueBranches.push(br);
+                                                                    });
+                                                                    const brQuery = (item.branch || '').trim().toLowerCase();
+                                                                    const isExactBr = brQuery && uniqueBranches.some(br => (br.branch || '').trim().toLowerCase() === brQuery);
+                                                                    const availableBranches = (!brQuery || isExactBr)
+                                                                        ? uniqueBranches
+                                                                        : uniqueBranches.filter(br => (br.branch || '').toLowerCase().includes(brQuery));
                                                                     if (availableBranches.length === 0) {
                                                                         return <div className="px-4 py-2.5 text-left text-xs text-gray-400 font-medium">Type custom branch name</div>;
                                                                     }
@@ -3521,7 +3667,18 @@ const PayToCustomer = ({
                                                                             type="button"
                                                                             onMouseDown={(e) => {
                                                                                 e.preventDefault();
-                                                                                updatePaymentItem(item.id, { branch: br.branch, accountNo: br.accountNo || item.accountNo });
+                                                                                const matchingAccs = (foundBank?.branches || []).filter(b =>
+                                                                                    (b.branch || '').trim().toLowerCase() === (br.branch || '').trim().toLowerCase() && (b.accountNo || '').trim()
+                                                                                );
+                                                                                const currentAccMatchesBranch = item.accountNo && matchingAccs.some(b =>
+                                                                                    (b.accountNo || '').trim().toLowerCase() === (item.accountNo || '').trim().toLowerCase()
+                                                                                );
+                                                                                updatePaymentItem(item.id, {
+                                                                                    branch: br.branch,
+                                                                                    accountNo: currentAccMatchesBranch
+                                                                                        ? item.accountNo
+                                                                                        : (matchingAccs.length === 1 ? matchingAccs[0].accountNo : (item.accountNo || ''))
+                                                                                });
                                                                                 setActiveDropdown(null);
                                                                             }}
                                                                             className={`w-full px-4 py-2 text-left text-xs font-semibold hover:bg-blue-50 transition-colors cursor-pointer ${item.branch === br.branch ? 'bg-blue-50/70 text-blue-700' : 'text-gray-700'}`}
@@ -3534,19 +3691,6 @@ const PayToCustomer = ({
                                                         )}
                                                     </div>
                                                 )}
-
-                                                <div className="space-y-2">
-                                                    <label className="text-sm font-medium text-blue-700/70 ml-1 text-[11px] uppercase tracking-tighter">
-                                                        {item.method === 'Mobile Banking' ? 'Ref/Phone' : 'Account/Cheque'}
-                                                    </label>
-                                                    <input
-                                                        type="text"
-                                                        placeholder="Number..."
-                                                        value={item.accountNo || ''}
-                                                        onChange={(e) => updatePaymentItem(item.id, { accountNo: e.target.value })}
-                                                        className="payment-form-input border-blue-200/50 bg-white/50 text-sm py-2"
-                                                    />
-                                                </div>
                                             </>
                                         )}
 
