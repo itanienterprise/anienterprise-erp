@@ -1731,15 +1731,6 @@ function LCReceive({
                         const costing = getCogCostingDetails(matchedCog);
                         entry.purchasedPrice = costing.price;
                         entry.invoiceQty = costing.qty;
-
-                        // Auto-fill vehicle truck plate from COG when product truckNo is empty or a numeric count
-                        const cogTruck = String(matchedCog.truckNo || '').trim();
-                        const curProdTruck = String(product.truckNo || '').trim();
-                        const isCogPlate = cogTruck.length >= 4 && !/^\d{1,3}$/.test(cogTruck);
-                        const isCurEmptyOrCount = !curProdTruck || /^\d{1,3}$/.test(curProdTruck);
-                        if (isCogPlate && isCurEmptyOrCount) {
-                            product.truckNo = cogTruck;
-                        }
                     } else {
                         entry.purchasedPrice = '';
                         entry.invoiceQty = '';
