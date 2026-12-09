@@ -50,6 +50,115 @@ const CostOfGoods = ({
     const [records, setRecords] = useState([]);
     const [expandedLc, setExpandedLc] = useState(null);
     const [expandedRecordIds, setExpandedRecordIds] = useState(new Set());
+    const [editingGroupRatesLc, setEditingGroupRatesLc] = useState(null);
+    const [groupRateForm, setGroupRateForm] = useState({
+        rsToDollar: '',
+        dollarRateBdt: '',
+        initialRsToDollar: '',
+        initialDollarRateBdt: '',
+        rsWasMixed: false,
+        bdtWasMixed: false
+    });
+    const [isSavingGroupRates, setIsSavingGroupRates] = useState(false);
+
+    const getGroupRateSummary = (recs, field, skipChina = false) => {
+        const eligible = skipChina ? recs.filter(r => String(r.country || '').toUpperCase() !== 'CHINA') : recs;
+        const vals = eligible
+            .map(r => r[field])
+            .filter(v => v !== undefined && v !== null && String(v).trim() !== '');
+        if (vals.length === 0) return { display: '—', initial: '', isMixed: false };
+        const uniqueNums = [...new Set(vals.map(v => Number(parseFloat(v).toFixed(4))))];
+        if (uniqueNums.length === 1 && !isNaN(uniqueNums[0])) {
+            return { display: String(vals[0]), initial: String(vals[0]), isMixed: false };
+        }
+        return { display: `${vals[0]} (Mixed)`, initial: String(vals[0]), isMixed: true };
+    };
+
+    const handleStartEditGroupRates = (group) => {
+        const rsSummary = getGroupRateSummary(group.records, 'rsToDollar', true);
+        const bdtSummary = getGroupRateSummary(group.records, 'dollarRateBdt', false);
+        setEditingGroupRatesLc(group.lcNo);
+        setGroupRateForm({
+            rsToDollar: rsSummary.initial,
+            dollarRateBdt: bdtSummary.initial,
+            initialRsToDollar: rsSummary.initial,
+            initialDollarRateBdt: bdtSummary.initial,
+            rsWasMixed: rsSummary.isMixed,
+            bdtWasMixed: bdtSummary.isMixed
+        });
+    };
+
+    const handleCancelEditGroupRates = () => {
+        setEditingGroupRatesLc(null);
+    };
+
+    const handleSaveGroupRates = async (group) => {
+        const isChinaOnlyGroup = group.records.length > 0 && group.records.every(r => String(r.country || '').toUpperCase() === 'CHINA');
+        const rsValStr = String(groupRateForm.rsToDollar ?? '').trim();
+        const bdtValStr = String(groupRateForm.dollarRateBdt ?? '').trim();
+
+        const rsChanged = !isChinaOnlyGroup && rsValStr !== '' && (rsValStr !== groupRateForm.initialRsToDollar || groupRateForm.rsWasMixed);
+        const bdtChanged = bdtValStr !== '' && (bdtValStr !== groupRateForm.initialDollarRateBdt || groupRateForm.bdtWasMixed);
+
+        if (!rsChanged && !bdtChanged) {
+            setEditingGroupRatesLc(null);
+            return;
+        }
+        if (rsChanged && (isNaN(parseFloat(rsValStr)) || parseFloat(rsValStr) <= 0)) {
+            alert('Please enter a valid Rs to Dollar Rate.');
+            return;
+        }
+        if (bdtChanged && (isNaN(parseFloat(bdtValStr)) || parseFloat(bdtValStr) <= 0)) {
+            alert('Please enter a valid Dollar Rate BDT.');
+            return;
+        }
+
+        setIsSavingGroupRates(true);
+        try {
+            const payload = {
+                lcNo: group.lcNo,
+                recordIds: group.records.map(r => r._id).filter(Boolean),
+                ...(rsChanged ? { rsToDollar: rsValStr } : {}),
+                ...(bdtChanged ? { dollarRateBdt: bdtValStr } : {})
+            };
+
+            await axios.post(`${API_BASE_URL}/api/cost-of-goods/bulk-update-rates`, payload);
+
+            if (addNotification) {
+                const userName = currentUser?.name || currentUser?.username || 'User';
+                const parts = [];
+                if (rsChanged) parts.push(`Rs to Dollar Rate → ${rsValStr}`);
+                if (bdtChanged) parts.push(`Dollar Rate BDT → ৳${bdtValStr}`);
+                addNotification(
+                    'Cost of Goods Rates Updated',
+                    `${parts.join(', ')} updated for all entries of LC No: ${group.lcNo} by ${userName}.`,
+                    ['admin', 'incharge', 'sales manager', 'head of sales', 'lc manager'],
+                    [],
+                    false,
+                    'cost-of-goods-section',
+                    group.lcNo
+                );
+            }
+
+            setEditingGroupRatesLc(null);
+            queryClient.invalidateQueries({ queryKey: ['cost-of-goods'] });
+            queryClient.invalidateQueries({ queryKey: ['costOfGoods'] });
+            window.dispatchEvent(new CustomEvent('erp_data_updated', { detail: { module: 'cost-of-goods', action: 'update' } }));
+            if (bdtChanged) {
+                queryClient.invalidateQueries({ queryKey: ['lc-management'] });
+                window.dispatchEvent(new CustomEvent('erp_data_updated', { detail: { module: 'lc-management', action: 'update' } }));
+            }
+            await fetchRecords(true);
+            if (bdtChanged) {
+                await fetchLCs();
+            }
+        } catch (error) {
+            console.error('Error updating group rates:', error);
+            alert(error.response?.data?.message || 'Failed to update rates.');
+        } finally {
+            setIsSavingGroupRates(false);
+        }
+    };
 
     const toggleExpandRecord = (id) => {
         setExpandedRecordIds(prev => {
@@ -1798,6 +1907,99 @@ const CostOfGoods = ({
                                                         </div>
                                                     );
                                                 })}
+
+                                                {/* Bottom Bulk Rate Edit Bar (Visible Only When Expanded) */}
+                                                {(() => {
+                                                    const isChinaOnlyGroup = group.records.length > 0 && group.records.every(r => String(r.country || '').toUpperCase() === 'CHINA');
+                                                    const rsSummary = getGroupRateSummary(group.records, 'rsToDollar', true);
+                                                    const bdtSummary = getGroupRateSummary(group.records, 'dollarRateBdt', false);
+                                                    const isEditingRates = editingGroupRatesLc === group.lcNo;
+                                                    return (
+                                                        <div
+                                                            className="mt-2 p-3 bg-blue-50/70 rounded-xl border border-blue-200/70"
+                                                            onClick={e => e.stopPropagation()}
+                                                        >
+                                                            {isEditingRates ? (
+                                                                <div className="space-y-2.5">
+                                                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                                                        {!isChinaOnlyGroup && (
+                                                                            <div>
+                                                                                <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-1">
+                                                                                    Rs to Dollar Rate
+                                                                                </label>
+                                                                                <input
+                                                                                    type="number"
+                                                                                    step="any"
+                                                                                    value={groupRateForm.rsToDollar}
+                                                                                    onChange={e => setGroupRateForm(prev => ({ ...prev, rsToDollar: e.target.value }))}
+                                                                                    placeholder="e.g. 85.00"
+                                                                                    className="w-full px-2.5 py-1.5 bg-white border border-blue-300 rounded-lg text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                                                                />
+                                                                            </div>
+                                                                        )}
+                                                                        <div>
+                                                                            <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-1">
+                                                                                Dollar Rate BDT
+                                                                            </label>
+                                                                            <input
+                                                                                type="number"
+                                                                                step="any"
+                                                                                value={groupRateForm.dollarRateBdt}
+                                                                                onChange={e => setGroupRateForm(prev => ({ ...prev, dollarRateBdt: e.target.value }))}
+                                                                                placeholder="e.g. 125.60"
+                                                                                className="w-full px-2.5 py-1.5 bg-white border border-blue-300 rounded-lg text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                                                            />
+                                                                        </div>
+                                                                    </div>
+                                                                    <div className="flex items-center justify-center gap-2">
+                                                                        <button
+                                                                            type="button"
+                                                                            disabled={isSavingGroupRates}
+                                                                            onClick={handleCancelEditGroupRates}
+                                                                            className="px-3 py-1.5 text-xs font-bold text-gray-600 bg-white border border-gray-200 hover:bg-gray-50 rounded-lg transition-colors"
+                                                                        >
+                                                                            Cancel
+                                                                        </button>
+                                                                        <button
+                                                                            type="button"
+                                                                            disabled={isSavingGroupRates}
+                                                                            onClick={() => handleSaveGroupRates(group)}
+                                                                            className="px-3 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors disabled:opacity-50 flex items-center gap-1"
+                                                                        >
+                                                                            <CheckIcon className="w-3.5 h-3.5" />
+                                                                            <span>{isSavingGroupRates ? 'Saving...' : 'Save'}</span>
+                                                                        </button>
+                                                                    </div>
+                                                                </div>
+                                                            ) : (
+                                                                <div className="flex items-center justify-center gap-4 flex-wrap text-center">
+                                                                    <div className="flex items-center justify-center gap-4 flex-wrap">
+                                                                        {!isChinaOnlyGroup && (
+                                                                            <div>
+                                                                                <div className="text-[9px] font-bold text-gray-400 uppercase tracking-wider">Rs to Dollar Rate</div>
+                                                                                <div className="text-xs font-black text-gray-800">{rsSummary.display !== '—' ? `₹${rsSummary.display}` : '—'}</div>
+                                                                            </div>
+                                                                        )}
+                                                                        <div>
+                                                                            <div className="text-[9px] font-bold text-gray-400 uppercase tracking-wider">Dollar Rate BDT</div>
+                                                                            <div className="text-xs font-black text-gray-800">{bdtSummary.display !== '—' ? `৳${bdtSummary.display}` : '—'}</div>
+                                                                        </div>
+                                                                    </div>
+                                                                    {canEdit && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => handleStartEditGroupRates(group)}
+                                                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200 hover:border-blue-600 rounded-lg text-xs font-bold transition-all active:scale-95 shadow-2xs"
+                                                                        >
+                                                                            <EditIcon className="w-3.5 h-3.5" />
+                                                                            <span>Edit Rates</span>
+                                                                        </button>
+                                                                    )}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })()}
                                             </div>
                                         )}
                                     </div>
@@ -2101,6 +2303,104 @@ const CostOfGoods = ({
                                                         </tr>
                                                     );
                                                 })}
+                                                {!isCollapsed && (() => {
+                                                    const isChinaOnlyGroup = group.records.length > 0 && group.records.every(r => String(r.country || '').toUpperCase() === 'CHINA');
+                                                    const rsSummary = getGroupRateSummary(group.records, 'rsToDollar', true);
+                                                    const bdtSummary = getGroupRateSummary(group.records, 'dollarRateBdt', false);
+                                                    const isEditingRates = editingGroupRatesLc === group.lcNo;
+                                                    return (
+                                                        <tr className="bg-slate-50/90 border-b border-blue-100/80 print:hidden" onClick={e => e.stopPropagation()}>
+                                                            <td colSpan={isSelectionMode ? 16 : 15} className="px-4 py-2.5">
+                                                                <div className="flex items-center justify-center gap-6 flex-wrap">
+                                                                    {isEditingRates ? (
+                                                                        <div className="flex items-center justify-center gap-4 flex-wrap">
+                                                                            <div className="flex items-center justify-center gap-4 flex-wrap">
+                                                                                {!isChinaOnlyGroup && (
+                                                                                    <div className="flex items-center gap-2">
+                                                                                        <label className="text-[11px] font-bold text-gray-500 uppercase tracking-wider whitespace-nowrap">
+                                                                                            Rs to Dollar Rate:
+                                                                                        </label>
+                                                                                        <input
+                                                                                            type="number"
+                                                                                            step="any"
+                                                                                            value={groupRateForm.rsToDollar}
+                                                                                            onChange={e => setGroupRateForm(prev => ({ ...prev, rsToDollar: e.target.value }))}
+                                                                                            placeholder="e.g. 85.00"
+                                                                                            className="w-28 px-2.5 py-1 bg-white border border-blue-300 rounded-lg text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                                                                        />
+                                                                                    </div>
+                                                                                )}
+                                                                                <div className="flex items-center gap-2">
+                                                                                    <label className="text-[11px] font-bold text-gray-500 uppercase tracking-wider whitespace-nowrap">
+                                                                                        Dollar Rate BDT:
+                                                                                    </label>
+                                                                                    <input
+                                                                                        type="number"
+                                                                                        step="any"
+                                                                                        value={groupRateForm.dollarRateBdt}
+                                                                                        onChange={e => setGroupRateForm(prev => ({ ...prev, dollarRateBdt: e.target.value }))}
+                                                                                        placeholder="e.g. 125.60"
+                                                                                        className="w-28 px-2.5 py-1 bg-white border border-blue-300 rounded-lg text-xs font-bold text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                                                                                    />
+                                                                                </div>
+                                                                            </div>
+                                                                            <div className="flex items-center gap-2">
+                                                                                <button
+                                                                                    type="button"
+                                                                                    disabled={isSavingGroupRates}
+                                                                                    onClick={handleCancelEditGroupRates}
+                                                                                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-gray-600 bg-white border border-gray-200 hover:bg-gray-100 rounded-lg transition-colors"
+                                                                                >
+                                                                                    <XIcon className="w-3.5 h-3.5" />
+                                                                                    <span>Cancel</span>
+                                                                                </button>
+                                                                                <button
+                                                                                    type="button"
+                                                                                    disabled={isSavingGroupRates}
+                                                                                    onClick={() => handleSaveGroupRates(group)}
+                                                                                    className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors disabled:opacity-50 shadow-2xs"
+                                                                                >
+                                                                                    <CheckIcon className="w-3.5 h-3.5" />
+                                                                                    <span>{isSavingGroupRates ? 'Saving...' : 'Save Changes'}</span>
+                                                                                </button>
+                                                                            </div>
+                                                                        </div>
+                                                                    ) : (
+                                                                        <>
+                                                                            <div className="flex items-center justify-center gap-6 flex-wrap">
+                                                                                {!isChinaOnlyGroup && (
+                                                                                    <div className="flex items-center gap-2">
+                                                                                        <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Rs to Dollar Rate:</span>
+                                                                                        <span className="text-xs font-black text-gray-800 bg-white px-2.5 py-1 rounded-lg border border-gray-200/80">
+                                                                                            {rsSummary.display !== '—' ? `₹${rsSummary.display}` : '—'}
+                                                                                        </span>
+                                                                                    </div>
+                                                                                )}
+                                                                                <div className="flex items-center gap-2">
+                                                                                    <span className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Dollar Rate BDT:</span>
+                                                                                    <span className="text-xs font-black text-gray-800 bg-white px-2.5 py-1 rounded-lg border border-gray-200/80">
+                                                                                        {bdtSummary.display !== '—' ? `৳${bdtSummary.display}` : '—'}
+                                                                                    </span>
+                                                                                </div>
+                                                                            </div>
+                                                                            {canEdit && (
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() => handleStartEditGroupRates(group)}
+                                                                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200 hover:border-blue-600 rounded-lg text-xs font-bold transition-all active:scale-95 shadow-2xs cursor-pointer"
+                                                                                    title={`Edit Rs to Dollar Rate & Dollar Rate BDT for all entries of LC ${group.lcNo}`}
+                                                                                >
+                                                                                    <EditIcon className="w-3.5 h-3.5" />
+                                                                                    <span>Edit Rates</span>
+                                                                                </button>
+                                                                            )}
+                                                                        </>
+                                                                    )}
+                                                                </div>
+                                                            </td>
+                                                        </tr>
+                                                    );
+                                                })()}
                                             </React.Fragment>
                                         );
                                     })}

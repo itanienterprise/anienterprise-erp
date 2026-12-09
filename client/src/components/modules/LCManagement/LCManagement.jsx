@@ -9557,7 +9557,7 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
             if (viewData && viewData._id === recordId) {
                 setViewData(updatedRecord);
             }
-            const response = await axios.put(`${API_BASE_URL}/api/lc-management/${recordId}`, updatedRecord);
+            const response = await axios.put(`${API_BASE_URL}/api/lc-management/${recordId}?syncCogDollarRate=true`, updatedRecord);
             if (response.data) {
                 if (addNotification) {
                     addNotification(
@@ -9570,7 +9570,23 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
                     );
                 }
                 addNotification?.('Dollar rate updated successfully', 'success');
-                await fetchLcRecordsOnly();
+                queryClient.invalidateQueries({ queryKey: ['cost-of-goods'] });
+                queryClient.invalidateQueries({ queryKey: ['costOfGoods'] });
+                window.dispatchEvent(new CustomEvent('erp_data_updated', { detail: { module: 'cost-of-goods', action: 'update' } }));
+                if (viewData && viewData._id === recordId) {
+                    setViewData({ ...response.data });
+                }
+                await Promise.all([
+                    fetchLcRecordsOnly(),
+                    axios.get(`${API_BASE_URL}/api/cost-of-goods?_t=${Date.now()}`)
+                        .then(res => {
+                            if (Array.isArray(res.data)) {
+                                setCostOfGoodsRecords(res.data);
+                                queryClient.setQueryData(['cost-of-goods'], res.data);
+                            }
+                        })
+                        .catch(() => {})
+                ]);
             }
         } catch (error) {
             console.error("Failed to update dollar rate:", error);

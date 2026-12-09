@@ -3055,6 +3055,176 @@ apiRouter.get('/api/cost-of-goods', async (req, res) => {
   }
 });
 
+// Bulk update Rs to Dollar Rate and/or Dollar Rate BDT for all COG entries of an LC
+// (and sync Dollar Rate BDT to the corresponding LC Management record when updated)
+apiRouter.post('/api/cost-of-goods/bulk-update-rates', async (req, res) => {
+  try {
+    const { lcNo, recordIds, rsToDollar, dollarRateBdt } = req.body || {};
+
+    const hasRsToDollar = rsToDollar !== undefined && rsToDollar !== null && String(rsToDollar).trim() !== '';
+    const hasDollarRateBdt = dollarRateBdt !== undefined && dollarRateBdt !== null && String(dollarRateBdt).trim() !== '';
+
+    const parsedRsToDollar = hasRsToDollar ? parseFloat(rsToDollar) : NaN;
+    const parsedDollarRateBdt = hasDollarRateBdt ? parseFloat(dollarRateBdt) : NaN;
+
+    if (!hasRsToDollar && !hasDollarRateBdt) {
+      return res.status(400).json({ message: 'Please provide Rs to Dollar Rate or Dollar Rate BDT to update.' });
+    }
+    if (hasRsToDollar && (isNaN(parsedRsToDollar) || parsedRsToDollar <= 0)) {
+      return res.status(400).json({ message: 'Invalid Rs to Dollar Rate.' });
+    }
+    if (hasDollarRateBdt && (isNaN(parsedDollarRateBdt) || parsedDollarRateBdt <= 0)) {
+      return res.status(400).json({ message: 'Invalid Dollar Rate BDT.' });
+    }
+
+    const isRealLc = Boolean(lcNo && String(lcNo).trim() !== '' && String(lcNo).trim().toLowerCase() !== 'no lc');
+    const targetLcNorm = isRealLc ? String(lcNo).trim().toLowerCase() : '';
+    const targetLcClean = isRealLc ? String(lcNo).replace(/[^a-zA-Z0-9]/g, '').toLowerCase() : '';
+    const idSet = Array.isArray(recordIds) ? new Set(recordIds.map(id => String(id))) : null;
+
+    const allCogDocs = await CostOfGoods.find();
+    let updatedCogCount = 0;
+
+    for (const cogDoc of allCogDocs) {
+      if (!cogDoc.data) continue;
+      const cog = decryptRecordWithUnwrap(cogDoc.data);
+      if (!cog) continue;
+
+      let isMatch = false;
+      if (isRealLc) {
+        if (cog.lcNo) {
+          const cogLcNorm = String(cog.lcNo).trim().toLowerCase();
+          const cogLcClean = String(cog.lcNo).replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+          isMatch = cogLcNorm === targetLcNorm || (cogLcClean && targetLcClean && cogLcClean === targetLcClean);
+        }
+      } else if (idSet && idSet.has(String(cogDoc._id))) {
+        isMatch = true;
+      }
+
+      if (!isMatch) continue;
+
+      const isChina = String(cog.country || '').toUpperCase() === 'CHINA';
+      const nextRsToDollar = (hasRsToDollar && !isChina) ? String(rsToDollar).trim() : cog.rsToDollar;
+      const nextDollarRateBdt = hasDollarRateBdt ? String(dollarRateBdt).trim() : cog.dollarRateBdt;
+
+      const amountVal = parseFloat(cog.amount) || 0;
+      const billSum = isChina
+        ? amountVal
+        : (cog.totalBill !== undefined && cog.totalBill !== '' ? (parseFloat(cog.totalBill) || 0) : (amountVal + (parseFloat(cog.indTruckFare) || 0) + (parseFloat(cog.truckChangeFare) || 0) + (parseFloat(cog.slofCf) || 0)));
+      const rebatePct = isChina
+        ? 0
+        : (cog.rebate !== undefined && cog.rebate !== '' ? cog.rebate : (cog.redate !== undefined && cog.redate !== '' ? cog.redate : '2.9'));
+      const rebateVal = isChina
+        ? 0
+        : (cog.rebateAmount !== undefined && cog.rebateAmount !== '' ? (parseFloat(cog.rebateAmount) || 0) : (cog.redateAmount !== undefined && cog.redateAmount !== '' ? (parseFloat(cog.redateAmount) || 0) : ((billSum * (parseFloat(rebatePct) || 0)) / 100)));
+      const netBillVal = isChina
+        ? amountVal
+        : (cog.netBill !== undefined && cog.netBill !== '' ? (parseFloat(cog.netBill) || 0) : (billSum - rebateVal));
+      const qtyVal = parseFloat(cog.quantity) || 0;
+      const rateKgVal = qtyVal ? (netBillVal / qtyVal) : 0;
+      const rsVal = parseFloat(nextRsToDollar) || 0;
+      const bdtVal = parseFloat(nextDollarRateBdt) || 0;
+      const rateKgUsdVal = isChina
+        ? (qtyVal ? (amountVal / qtyVal) : 0)
+        : (rsVal ? (rateKgVal / rsVal) : 0);
+      const rateKgBdtVal = rateKgUsdVal * bdtVal;
+      const cfExpVal = cog.cfOtherExpense !== undefined && cog.cfOtherExpense !== '' ? cog.cfOtherExpense : '9';
+      const costingKgVal = rateKgBdtVal + (parseFloat(cfExpVal) || 0);
+
+      const updatedCog = {
+        ...cog,
+        ...(hasRsToDollar && !isChina ? { rsToDollar: nextRsToDollar } : {}),
+        ...(hasDollarRateBdt ? { dollarRateBdt: nextDollarRateBdt } : {}),
+        rateKgUsd: rateKgUsdVal,
+        rateKgBdt: rateKgBdtVal,
+        costingKg: costingKgVal
+      };
+
+      cogDoc.data = encryptData(updatedCog);
+      await cogDoc.save();
+      updatedCogCount++;
+    }
+
+    if (updatedCogCount > 0) {
+      invalidateMemoryCache('cost-of-goods');
+      broadcastUpdate('cost-of-goods', 'update', { reason: 'cog_bulk_rate_update', lcNo, updatedCount: updatedCogCount });
+    }
+
+    // Sync Dollar Rate BDT to LC Management when Dollar Rate BDT was updated for a real LC
+    let updatedLcCount = 0;
+    if (hasDollarRateBdt && isRealLc) {
+      const allLcDocs = await LCManagement.find();
+      for (const lcDoc of allLcDocs) {
+        if (!lcDoc.data) continue;
+        const lc = decryptRecordWithUnwrap(lcDoc.data);
+        if (!lc || !lc.lcNo) continue;
+
+        const lcNorm = String(lc.lcNo).trim().toLowerCase();
+        const lcClean = String(lc.lcNo).replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+        const isLcMatch = lcNorm === targetLcNorm || (lcClean && targetLcClean && lcClean === targetLcClean);
+        if (!isLcMatch) continue;
+
+        const openingDollarRate = lc.openingDollarRate || lc.dollarRate;
+        const openingTotalAmount = lc.openingTotalAmount || lc.totalAmount;
+        const origMarginPaid = (lc.openingMarginPaid !== undefined && lc.openingMarginPaid !== null && lc.openingMarginPaid !== '')
+          ? parseFloat(lc.openingMarginPaid)
+          : (() => {
+            const margin = parseFloat(lc.bankMargin) || 0;
+            const origTotAmt = parseFloat(lc.openingTotalAmount) || ((parseFloat(lc.totalDollar) || 0) * (parseFloat(openingDollarRate) || 0)) || parseFloat(lc.totalAmount) || 0;
+            return origTotAmt * (margin / 100);
+          })();
+
+        const oldRate = parseFloat(lc.updatedDollarRate || lc.dollarRate) || 0;
+        const oldTotalAmount = parseFloat(lc.totalAmount) || 0;
+        const explicitBillUsd = parseFloat(lc.billValueUsd) || 0;
+        let newTotalBdt = oldTotalAmount;
+        if (explicitBillUsd > 0) {
+          newTotalBdt = explicitBillUsd * parsedDollarRateBdt;
+        } else if (oldRate > 0 && oldTotalAmount > 0) {
+          newTotalBdt = oldTotalAmount * (parsedDollarRateBdt / oldRate);
+        } else if ((parseFloat(lc.totalDollar) || 0) > 0) {
+          newTotalBdt = (parseFloat(lc.totalDollar) || 0) * parsedDollarRateBdt;
+        }
+
+        const effectiveMarginPaid = origMarginPaid > 0 ? origMarginPaid : (parseFloat(lc.marginPaid) || 0);
+        const existingBankBill = parseFloat(lc.bankBill) || 0;
+        const newTotalBankBill = (newTotalBdt + existingBankBill) - effectiveMarginPaid;
+
+        const updatedLc = {
+          ...lc,
+          openingDollarRate,
+          openingTotalAmount,
+          openingMarginPaid: origMarginPaid > 0 ? origMarginPaid.toFixed(2) : (lc.openingMarginPaid || ''),
+          updatedDollarRate: String(dollarRateBdt).trim(),
+          dollarRate: String(dollarRateBdt).trim(),
+          totalAmount: newTotalBdt > 0 ? newTotalBdt.toFixed(2) : lc.totalAmount,
+          marginBill: newTotalBdt > 0 ? newTotalBdt.toFixed(2) : (lc.marginBill || ''),
+          marginPaid: effectiveMarginPaid > 0 ? effectiveMarginPaid.toFixed(2) : (lc.marginPaid || ''),
+          totalBankBill: newTotalBankBill > 0 ? newTotalBankBill.toFixed(2) : '0.00'
+        };
+
+        lcDoc.data = encryptData(updatedLc);
+        await lcDoc.save();
+        updatedLcCount++;
+        broadcastUpdate('lc-management', 'update', { id: lcDoc._id, lc: { ...updatedLc, _id: lcDoc._id, createdAt: lcDoc.createdAt } });
+      }
+      if (updatedLcCount > 0) {
+        invalidateMemoryCache('lc-management');
+      }
+    }
+
+    req._broadcastDone = true;
+    res.json({
+      success: true,
+      updatedCogCount,
+      updatedLcCount
+    });
+  } catch (err) {
+    console.error('[CostOfGoods] Error in bulk-update-rates:', err);
+    res.status(500).json({ message: err.message });
+  }
+});
+
 // C&F APIs
 apiRouter.post('/api/cnfs', async (req, res) => {
   try {
@@ -6819,6 +6989,78 @@ apiRouter.put('/api/lc-management/:id', async (req, res) => {
     const result = { ...req.body, _id: updatedRecord._id, createdAt: updatedRecord.createdAt };
     broadcastUpdate('lc-management', 'update', { id: req.params.id, lc: result });
     req._broadcastDone = true;
+
+    // When dollar rate is edited under Bill Value in LC Management, update dollarRateBdt (and derived BDT/costing fields)
+    // for all Cost of Goods entries belonging to this edited LC only (without touching any other/old data).
+    if (req.query.syncCogDollarRate === 'true') {
+      const targetLcRaw = req.body.lcNo;
+      const newDollarRateRaw = req.body.updatedDollarRate || req.body.dollarRate;
+      const parsedNewRate = parseFloat(newDollarRateRaw);
+      const targetLcNorm = String(targetLcRaw || '').trim().toLowerCase();
+      const targetLcClean = String(targetLcRaw || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+
+      if (targetLcNorm && !isNaN(parsedNewRate) && parsedNewRate > 0) {
+        try {
+          const allCogDocs = await CostOfGoods.find();
+          let updatedCogCount = 0;
+
+          for (const cogDoc of allCogDocs) {
+            if (!cogDoc.data) continue;
+            const cog = decryptRecordWithUnwrap(cogDoc.data);
+            if (!cog || !cog.lcNo) continue;
+
+            const cogLcNorm = String(cog.lcNo).trim().toLowerCase();
+            const cogLcClean = String(cog.lcNo).replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+            const isMatch = cogLcNorm === targetLcNorm || (cogLcClean && targetLcClean && cogLcClean === targetLcClean);
+            if (!isMatch) continue;
+
+            const isChina = String(cog.country || '').toUpperCase() === 'CHINA';
+            const amountVal = parseFloat(cog.amount) || 0;
+            const billSum = isChina
+              ? amountVal
+              : (cog.totalBill !== undefined && cog.totalBill !== '' ? (parseFloat(cog.totalBill) || 0) : (amountVal + (parseFloat(cog.indTruckFare) || 0) + (parseFloat(cog.truckChangeFare) || 0) + (parseFloat(cog.slofCf) || 0)));
+            const rebatePct = isChina
+              ? 0
+              : (cog.rebate !== undefined && cog.rebate !== '' ? cog.rebate : (cog.redate !== undefined && cog.redate !== '' ? cog.redate : '2.9'));
+            const rebateVal = isChina
+              ? 0
+              : (cog.rebateAmount !== undefined && cog.rebateAmount !== '' ? (parseFloat(cog.rebateAmount) || 0) : (cog.redateAmount !== undefined && cog.redateAmount !== '' ? (parseFloat(cog.redateAmount) || 0) : ((billSum * (parseFloat(rebatePct) || 0)) / 100)));
+            const netBillVal = isChina
+              ? amountVal
+              : (cog.netBill !== undefined && cog.netBill !== '' ? (parseFloat(cog.netBill) || 0) : (billSum - rebateVal));
+            const qtyVal = parseFloat(cog.quantity) || 0;
+            const rateKgVal = qtyVal ? (netBillVal / qtyVal) : 0;
+            const rsToDollarVal = parseFloat(cog.rsToDollar) || 0;
+            const rateKgUsdVal = isChina
+              ? (qtyVal ? (amountVal / qtyVal) : 0)
+              : (rsToDollarVal ? (rateKgVal / rsToDollarVal) : 0);
+            const rateKgBdtVal = rateKgUsdVal * parsedNewRate;
+            const cfExpVal = cog.cfOtherExpense !== undefined && cog.cfOtherExpense !== '' ? cog.cfOtherExpense : '9';
+            const costingKgVal = rateKgBdtVal + (parseFloat(cfExpVal) || 0);
+
+            const updatedCog = {
+              ...cog,
+              dollarRateBdt: String(newDollarRateRaw),
+              rateKgBdt: rateKgBdtVal,
+              costingKg: costingKgVal
+            };
+
+            cogDoc.data = encryptData(updatedCog);
+            await cogDoc.save();
+            updatedCogCount++;
+          }
+
+          if (updatedCogCount > 0) {
+            invalidateMemoryCache('cost-of-goods');
+            broadcastUpdate('cost-of-goods', 'update', { reason: 'lc_dollar_rate_update', lcNo: targetLcRaw, updatedCount: updatedCogCount });
+            console.log(`[LCManagement] Synced dollarRateBdt (${newDollarRateRaw}) to ${updatedCogCount} CostOfGoods entries for LC ${targetLcRaw}`);
+          }
+        } catch (cogSyncErr) {
+          console.error('[LCManagement] Error syncing dollar rate to CostOfGoods:', cogSyncErr);
+        }
+      }
+    }
+
     res.json(result);
     checkLcExpiryNotifications().catch(err => console.error('[LCNotification] Error triggering check on update:', err));
   } catch (err) {
