@@ -32,23 +32,11 @@ const formatDate = (dateString) => {
 
 const formatExporterAddressOneLine = (addressStr) => {
     if (!addressStr) return '';
-    const lines = addressStr.split('\n').map(l => l.trim()).filter(Boolean);
-    const cinKeywords = ['cin:', 'cin ', 'gst:', 'gstin:', 'tin:', 'bin:', 'pan:', 'pan '];
-    const addressLines = [];
-    const taxLines = [];
-    lines.forEach(line => {
-        const lower = line.toLowerCase();
-        if (cinKeywords.some(kw => lower.includes(kw))) {
-            taxLines.push(line);
-        } else {
-            addressLines.push(line);
-        }
-    });
-    const singleAddressLine = addressLines.join(' ').replace(/\s+/g, ' ').trim();
-    const resultLines = [];
-    if (singleAddressLine) resultLines.push(singleAddressLine);
-    taxLines.forEach(line => resultLines.push(line));
-    return resultLines.join('\n');
+    return String(addressStr)
+        .split(/\r?\n/)
+        .map(l => l.trim())
+        .filter(Boolean)
+        .join('\n');
 };
 
 const fitFontSizeOneLine = (doc, text, maxWidth, maxSize = 9, minSize = 4.5, fontStyle = 'bold') => {
