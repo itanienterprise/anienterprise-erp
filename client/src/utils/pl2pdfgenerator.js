@@ -3,6 +3,30 @@ import autoTable from 'jspdf-autotable';
 import { appendTrTemplatePage } from './plTrTemplatePage';
 import { appendNocApplicationPage } from './plNocApplicationPage';
 import { openPdfDocument } from './pdfPreviewHelper';
+import { api } from './api';
+
+const normalizeImageForPdf = (src) => {
+    if (!src || typeof src !== 'string') return Promise.resolve(src);
+    if (/^data:image\/(png|jpe?g);/i.test(src)) return Promise.resolve(src);
+    return new Promise((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+            try {
+                const canvas = document.createElement('canvas');
+                canvas.width = img.naturalWidth || img.width;
+                canvas.height = img.naturalHeight || img.height;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(img, 0, 0);
+                resolve(canvas.toDataURL('image/png'));
+            } catch {
+                resolve(src);
+            }
+        };
+        img.onerror = () => resolve(src);
+        img.src = src;
+    });
+};
 
 const numberToWordsUSD = (amount) => {
     const units = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
@@ -99,6 +123,24 @@ const formatExporterAddressOneLine = (addressStr) => {
 
 
 export const generatePL2PDF = async (record, piRecords = [], lcRecords = [], importers = [], exporters = [], banks = [], ipRecords = [], trSetups = [], products = []) => {
+    // Lightweight list strips productsImage; fetch full record when image is present
+    if (record && !record.productsImage && record._id && record.hasImage !== false) {
+        try {
+            const fullRec = await api.get(`/api/packing-lists/${record._id}`);
+            if (fullRec && fullRec.productsImage) {
+                record = { ...record, productsImage: fullRec.productsImage };
+            }
+        } catch (err) {
+            console.warn('Could not fetch full packing list image for PL2 PDF:', err);
+        }
+    }
+    if (record && record.productsImage) {
+        const normalizedImg = await normalizeImageForPdf(record.productsImage);
+        if (normalizedImg && normalizedImg !== record.productsImage) {
+            record = { ...record, productsImage: normalizedImg };
+        }
+    }
+
     const doc = new jsPDF('p', 'mm', 'a4');
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
