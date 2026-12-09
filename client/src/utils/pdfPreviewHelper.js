@@ -139,6 +139,8 @@ export const openPdfDocument = (doc, rawFileName = 'Document') => {
                 } else if (!newTab) {
                     window.open(previewUrl, '_blank');
                 }
+                // Register with backend in background (without reloading the tab) so Chrome's PDF Save/Download button gets application/pdf instead of HTML
+                registerWithBackend(false).catch(() => {});
                 // Prune older cached PDFs asynchronously so CacheStorage stays fast and bounded
                 cache.keys().then((keys) => {
                     if (keys.length > 15) {
