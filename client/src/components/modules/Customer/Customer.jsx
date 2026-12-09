@@ -294,8 +294,8 @@ const Customer = ({
         const socket = getSocket();
         const handleRealtimeUpdate = (data) => {
             const mod = (data?.module || '').toLowerCase().trim();
-            if (!mod || ['customers', 'customer', 'payment-collection', 'paymentcollection', 'payments', 'pay-to-customer', 'paytocustomer', 'sales', 'banks', 'all'].includes(mod)) {
-                fetchCustomers(true);
+            if (!mod || ['customers', 'customer', 'payment-collection', 'paymentcollection', 'payments', 'pay-to-customer', 'paytocustomer', 'sales', 'orders', 'banks', 'all'].includes(mod)) {
+                fetchCustomers(true, true);
             }
         };
 
@@ -370,7 +370,7 @@ const Customer = ({
         return String(val);
     };
 
-    const fetchCustomers = async (silent = false) => {
+    const fetchCustomers = async (silent = false, forceRefresh = false) => {
         const cached = queryClient.getQueryData(['customers']);
         if (cached && cached.length > 0) {
             setCustomers(cached);
@@ -379,7 +379,7 @@ const Customer = ({
         }
         try {
             const queryFetch = (key, url) => {
-                if (silent) {
+                if (silent && !forceRefresh) {
                     return queryClient.ensureQueryData({
                         queryKey: [key],
                         queryFn: () => api.get(url).then(r => Array.isArray(r.data) ? r.data : (Array.isArray(r) ? r : [])).catch(() => [])
@@ -395,8 +395,13 @@ const Customer = ({
                 ? fetchSalesGlobal()
                 : queryFetch('sales', '/api/sales');
 
-            const [decryptedCustomers, gpRecords, lcData, purchasesData, stockData, prData, returnsData] = await Promise.all([
-                silent
+            const customersQueryPromise = forceRefresh
+                ? queryClient.fetchQuery({
+                    queryKey: ['customers'],
+                    staleTime: 0,
+                    queryFn: () => api.get('/api/customers').then(r => Array.isArray(r.data) ? r.data : (Array.isArray(r) ? r : []))
+                })
+                : silent
                     ? queryClient.ensureQueryData({
                         queryKey: ['customers'],
                         queryFn: () => api.get('/api/customers').then(r => Array.isArray(r.data) ? r.data : (Array.isArray(r) ? r : []))
@@ -404,7 +409,10 @@ const Customer = ({
                     : queryClient.fetchQuery({
                         queryKey: ['customers'],
                         queryFn: () => api.get('/api/customers').then(r => Array.isArray(r.data) ? r.data : (Array.isArray(r) ? r : []))
-                    }),
+                    });
+
+            const [decryptedCustomers, gpRecords, lcData, purchasesData, stockData, prData, returnsData] = await Promise.all([
+                customersQueryPromise,
                 queryFetch('lc-gp', '/api/lc-gp'),
                 queryFetch('lc-management', '/api/lc-management'),
                 queryFetch('purchases', '/api/purchases'),

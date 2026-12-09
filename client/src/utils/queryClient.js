@@ -38,8 +38,21 @@ const deserializeKey = (storageKey) => {
     }
 };
 
-// Debounce map for persisting query data to prevent disk write thrashing
+// Debounce map for persisting query data to prevent disk write thrashing and main-thread JSON.stringify jank
 const persistTimers = new Map();
+
+const scheduleIdlePersist = (storageKey, data) => {
+    const run = () => {
+        setSecureItem(storageKey, data).catch(err => {
+            console.warn('[QueryClient] Secure persist error:', err);
+        });
+    };
+    if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(run, { timeout: 3000 });
+    } else {
+        setTimeout(run, 0);
+    }
+};
 
 const persistQueryDataDebounced = (storageKey, data) => {
     if (persistTimers.has(storageKey)) {
@@ -47,10 +60,8 @@ const persistQueryDataDebounced = (storageKey, data) => {
     }
     const timer = setTimeout(() => {
         persistTimers.delete(storageKey);
-        setSecureItem(storageKey, data).catch(err => {
-            console.warn('[QueryClient] Secure persist error:', err);
-        });
-    }, 250);
+        scheduleIdlePersist(storageKey, data);
+    }, 1200);
     persistTimers.set(storageKey, timer);
 };
 

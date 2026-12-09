@@ -253,29 +253,8 @@ const SaleManagement = ({
 
     const rowRefs = useRef({});
     const tableContainerRef = useRef(null);
-    const [scrollProgress, setScrollProgress] = useState(0);
 
-    const updateScrollProgress = () => {
-        if (!tableContainerRef.current) return;
-        const { scrollLeft, scrollWidth, clientWidth } = tableContainerRef.current;
-        const maxScroll = scrollWidth - clientWidth;
-        if (maxScroll > 0) {
-            setScrollProgress(Math.min(100, Math.max(0, (scrollLeft / maxScroll) * 100)));
-        } else {
-            setScrollProgress(0);
-        }
-    };
-
-    useEffect(() => {
-        updateScrollProgress();
-        const handleResize = () => updateScrollProgress();
-        window.addEventListener('resize', handleResize);
-        return () => window.removeEventListener('resize', handleResize);
-    }, [sales, saleType]);
-
-    const handleTableScroll = () => {
-        updateScrollProgress();
-    };
+    const handleTableScroll = () => {};
 
     const handleScrollStep = (direction) => {
         if (!tableContainerRef.current) return;
@@ -562,6 +541,7 @@ const SaleManagement = ({
             });
 
             await Promise.all(updates);
+            queryClient.invalidateQueries({ queryKey: ['customers'] });
             addNotification('Bulk Update Success', `Updated rate for ${selectedIds.length} sales`);
             fetchSales();
             setSelectedItems(new Set());
@@ -2569,11 +2549,12 @@ const SaleManagement = ({
                 setIsSubmitting(false);
                 resetForm();
 
-                // Optimistically update component state and React Query cache immediately
+                // Optimistically update component state, React Query cache, and App-level salesRecords immediately
+                let updatedGlobalSales = null;
                 if (editingId) {
                     setSales(prev => deduplicateSales((prev || []).map(s => (s._id === editingId ? { ...s, ...savedItem } : s))));
                     setAllSalesRecords(prev => deduplicateSales((prev || []).map(s => (s._id === editingId ? { ...s, ...savedItem } : s))));
-                    queryClient.setQueryData(QUERY_KEYS.sales, (old) => {
+                    updatedGlobalSales = queryClient.setQueryData(QUERY_KEYS.sales, (old) => {
                         return deduplicateSales((Array.isArray(old) ? old : []).map(s => (s._id === editingId ? { ...s, ...savedItem } : s)));
                     });
                 } else {
@@ -2591,12 +2572,15 @@ const SaleManagement = ({
                         const list = exists ? prev.map(s => isMatch(s) ? { ...s, ...savedItem } : s) : [savedItem, ...(prev || [])];
                         return deduplicateSales(list);
                     });
-                    queryClient.setQueryData(QUERY_KEYS.sales, (old) => {
+                    updatedGlobalSales = queryClient.setQueryData(QUERY_KEYS.sales, (old) => {
                         const arr = Array.isArray(old) ? old : [];
                         const exists = arr.some(isMatch);
                         const list = exists ? arr.map(s => isMatch(s) ? { ...s, ...savedItem } : s) : [savedItem, ...arr];
                         return deduplicateSales(list);
                     });
+                }
+                if (typeof fetchSalesGlobal === 'function' && Array.isArray(updatedGlobalSales)) {
+                    fetchSalesGlobal(updatedGlobalSales);
                 }
 
                 // Invalidate dependent background data

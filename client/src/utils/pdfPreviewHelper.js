@@ -63,8 +63,8 @@ export const openPdfDocument = (doc, rawFileName = 'Document') => {
         }
     } catch (_) {}
 
-    // Helper: Register with backend as reliable store
-    const registerWithBackend = async () => {
+    // Helper: Register with backend as reliable store (only navigates tab if navigate === true)
+    const registerWithBackend = async (navigate = true) => {
         try {
             const reader = new FileReader();
             const base64Promise = new Promise((resolve) => {
@@ -93,16 +93,20 @@ export const openPdfDocument = (doc, rawFileName = 'Document') => {
             if (regRes.ok) {
                 const { token } = await regRes.json();
                 const serverUrl = `/api/pdf-preview/${token || randomToken}/${encodeURIComponent(pdfFileName)}`;
-                if (newTab && !newTab.closed) {
-                    newTab.location.replace(serverUrl);
-                } else if (!newTab) {
-                    window.open(serverUrl, '_blank');
+                if (navigate) {
+                    if (newTab && !newTab.closed) {
+                        newTab.location.replace(serverUrl);
+                    } else if (!newTab) {
+                        window.open(serverUrl, '_blank');
+                    }
                 }
                 return serverUrl;
             }
         } catch (err) {
             console.warn('[PDF] Backend preview register failed, using blob fallback:', err);
         }
+
+        if (!navigate) return null;
 
         // Fallback: Direct Blob URL
         const blobURL = URL.createObjectURL(pdfBlob);
@@ -135,15 +139,26 @@ export const openPdfDocument = (doc, rawFileName = 'Document') => {
                 } else if (!newTab) {
                     window.open(previewUrl, '_blank');
                 }
-                // Also register with backend in background so reload works
-                registerWithBackend().catch(() => {});
+                // Prune older cached PDFs asynchronously so CacheStorage stays fast and bounded
+                cache.keys().then((keys) => {
+                    if (keys.length > 15) {
+                        keys.slice(0, keys.length - 15).forEach((k) => cache.delete(k).catch(() => {}));
+                    }
+                }).catch(() => {});
             } catch (err) {
                 console.warn('[PDF] Service worker cache failed:', err);
             }
         }
 
         if (!swSuccess) {
-            await registerWithBackend();
+            // Open instant Blob URL immediately if PDF is large or SW isn't controlling yet, avoiding multi-second upload/download lag
+            const blobURL = URL.createObjectURL(pdfBlob);
+            registerBlobFileName(blobURL, pdfFileName);
+            if (newTab && !newTab.closed) {
+                newTab.location.replace(blobURL);
+            } else if (!newTab) {
+                window.open(blobURL, '_blank') || doc.save(pdfFileName);
+            }
         }
     })();
 

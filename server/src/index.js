@@ -189,6 +189,8 @@ const invalidateMemoryCache = (modName, options = {}) => {
     if (!options?.preserveSalesCache) {
       memoryCache.sales = null;
     }
+    memoryCache.customers = null;
+    memoryCache.customersLightweight = null;
   }
   if (['purchase', 'purchases'].includes(mod)) memoryCache.purchases = null;
   if (['purchase-receive', 'purchase-receives', 'purchasereceive', 'purchasereceives'].includes(mod)) {
@@ -3677,7 +3679,7 @@ apiRouter.get('/api/stock', async (req, res) => {
     if (memoryCache.stock) {
       return res.json(memoryCache.stock);
     }
-    const stock = await Stock.find().sort({ createdAt: -1 });
+    const stock = await Stock.find().sort({ createdAt: -1 }).lean();
     const decrypted = stock.map(r => {
       let d = decryptRecordWithUnwrap(r.data);
       return { ...d, _id: r._id, createdAt: d?.createdAt || r.createdAt };
@@ -4094,7 +4096,7 @@ apiRouter.get('/api/products', async (req, res) => {
     if (memoryCache.products && !req.query._t && !req.query._nocache) {
       return res.json(memoryCache.products);
     }
-    const records = await Product.find().sort({ createdAt: -1 });
+    const records = await Product.find().sort({ createdAt: -1 }).lean();
     const decrypted = records.map(r => {
       const d = decryptData(r.data);
       return { ...d, _id: r._id, createdAt: r.createdAt };
@@ -4423,12 +4425,15 @@ apiRouter.put('/api/customers/:id', async (req, res) => {
   }
 });
 
+let inFlightCustomersFetch = null;
+
 apiRouter.get('/api/customers', async (req, res) => {
   try {
     const isLightweight = req.query.lightweight === 'true' || req.query.dropdown === 'true' || req.query.summary === 'true';
     if (req.query._t || req.query._nocache) {
       memoryCache.customers = null;
       memoryCache.customersLightweight = null;
+      inFlightCustomersFetch = null;
     }
     if (isLightweight && memoryCache.customersLightweight) {
       return res.json(memoryCache.customersLightweight);
@@ -4437,34 +4442,47 @@ apiRouter.get('/api/customers', async (req, res) => {
       return res.json(memoryCache.customers);
     }
 
-    const records = await Customer.find().sort({ createdAt: -1 });
-    const fullDecrypted = [];
-    const lightDecrypted = [];
+    if (!inFlightCustomersFetch) {
+      const currentFetch = (async () => {
+        const records = await Customer.find().sort({ createdAt: -1 }).lean();
+        const fullDecrypted = [];
+        const lightDecrypted = [];
 
-    records.forEach(record => {
-      const decrypted = decryptData(record.data);
-      if (decrypted) {
-        const item = { ...decrypted, _id: record._id, createdAt: record.createdAt };
-        fullDecrypted.push(item);
+        records.forEach(record => {
+          const decrypted = decryptData(record.data);
+          if (decrypted) {
+            const item = { ...decrypted, _id: record._id, createdAt: record.createdAt };
+            fullDecrypted.push(item);
 
-        lightDecrypted.push({
-          _id: record._id,
-          customerId: decrypted.customerId || '',
-          companyName: decrypted.companyName || '',
-          customerName: decrypted.customerName || '',
-          phone: decrypted.phone || '',
-          address: decrypted.address || '',
-          location: decrypted.location || '',
-          customerType: decrypted.customerType || '',
-          status: decrypted.status || 'Active',
-          createdAt: record.createdAt
+            lightDecrypted.push({
+              _id: record._id,
+              customerId: decrypted.customerId || '',
+              companyName: decrypted.companyName || '',
+              customerName: decrypted.customerName || '',
+              phone: decrypted.phone || '',
+              address: decrypted.address || '',
+              location: decrypted.location || '',
+              customerType: decrypted.customerType || '',
+              status: decrypted.status || 'Active',
+              createdAt: record.createdAt
+            });
+          }
         });
-      }
-    });
 
-    memoryCache.customers = fullDecrypted;
-    memoryCache.customersLightweight = lightDecrypted;
+        if (inFlightCustomersFetch === currentFetch) {
+          memoryCache.customers = fullDecrypted;
+          memoryCache.customersLightweight = lightDecrypted;
+        }
+        return { fullDecrypted, lightDecrypted };
+      })().finally(() => {
+        if (inFlightCustomersFetch === currentFetch) {
+          inFlightCustomersFetch = null;
+        }
+      });
+      inFlightCustomersFetch = currentFetch;
+    }
 
+    const { fullDecrypted, lightDecrypted } = await inFlightCustomersFetch;
     res.json(isLightweight ? lightDecrypted : fullDecrypted);
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -4553,7 +4571,7 @@ apiRouter.put('/api/damages/:id', async (req, res) => {
 
 apiRouter.get('/api/damages', async (req, res) => {
   try {
-    const records = await Damage.find().sort({ createdAt: -1 });
+    const records = await Damage.find().sort({ createdAt: -1 }).lean();
     const decrypted = records.map(r => {
       let d = decryptData(r.data);
       return { ...d, _id: r._id, createdAt: r.createdAt };
@@ -4620,7 +4638,7 @@ apiRouter.get('/api/warehouses', async (req, res) => {
     if (memoryCache.warehouses) {
       return res.json(memoryCache.warehouses);
     }
-    const records = await Warehouse.find().sort({ createdAt: -1 });
+    const records = await Warehouse.find().sort({ createdAt: -1 }).lean();
     const decrypted = records.map(r => {
       let d = decryptData(r.data);
       let attempts = 0;
@@ -4790,10 +4808,15 @@ apiRouter.post('/api/sales', async (req, res) => {
       data: encryptedData
     });
     const savedSale = await newSale.save();
-    // Synchronize customer sales history in background without blocking response
-    syncSaleOnSave(savedSale, saleData, null).catch(syncErr => {
+    // Synchronize customer sales history before responding so Customer CRM reflects the new sale immediately
+    try {
+      await syncSaleOnSave(savedSale, saleData, null);
+    } catch (syncErr) {
       console.error('Error synchronizing customer sales history on sale create:', syncErr);
-    });
+    }
+    memoryCache.customers = null;
+    memoryCache.customersLightweight = null;
+    inFlightCustomersFetch = null;
 
     // Update memoryCache.sales in-place
     const returnedSale = {
@@ -4882,6 +4905,9 @@ apiRouter.delete('/api/sales/:id', async (req, res) => {
 
     await Sale.findByIdAndDelete(req.params.id);
     inFlightSalesFetch = null;
+    memoryCache.customers = null;
+    memoryCache.customersLightweight = null;
+    inFlightCustomersFetch = null;
     if (Array.isArray(memoryCache.sales)) {
       memoryCache.sales = memoryCache.sales.filter(s => s._id?.toString() !== req.params.id);
     }
@@ -5234,10 +5260,15 @@ apiRouter.put('/api/sales/:id', async (req, res) => {
       data: encryptedData
     }, { returnDocument: 'after' });
 
-    // Synchronize customer salesHistory across all customers in background (for both Orders and Sales)
-    syncSaleOnSave(updatedSale, req.body, existingData).catch(cascadeErr => {
+    // Synchronize customer salesHistory before responding so Customer CRM reflects edits immediately
+    try {
+      await syncSaleOnSave(updatedSale, req.body, existingData);
+    } catch (cascadeErr) {
       console.error('Error auto-updating customer sales history on sale/order update:', cascadeErr);
-    });
+    }
+    memoryCache.customers = null;
+    memoryCache.customersLightweight = null;
+    inFlightCustomersFetch = null;
 
     // Update memoryCache.sales in-place
     const returnedSale = {
@@ -5378,7 +5409,7 @@ apiRouter.get('/api/purchases', async (req, res) => {
     if (memoryCache.purchases) {
       return res.json(memoryCache.purchases);
     }
-    const records = await Purchase.find().sort({ createdAt: -1 });
+    const records = await Purchase.find().sort({ createdAt: -1 }).lean();
     const decrypted = records.map(r => {
       let d = decryptData(r.data);
       if (d && d.data && typeof d.data === 'string') {
@@ -5446,7 +5477,7 @@ apiRouter.get('/api/purchase-receives', async (req, res) => {
     if (memoryCache.purchaseReceives && !req.query._t && !req.query._nocache) {
       return res.json(memoryCache.purchaseReceives);
     }
-    const records = await PurchaseReceive.find().sort({ createdAt: -1 });
+    const records = await PurchaseReceive.find().sort({ createdAt: -1 }).lean();
     const decrypted = records.map(r => {
       let d = decryptData(r.data);
       if (d && d.data && typeof d.data === 'string') {
@@ -5567,7 +5598,7 @@ apiRouter.get('/api/lc-purchases', async (req, res) => {
     if (memoryCache.lcPurchases && !req.query._t && !req.query._nocache) {
       return res.json(memoryCache.lcPurchases);
     }
-    const records = await LCPurchase.find().sort({ createdAt: -1 });
+    const records = await LCPurchase.find().sort({ createdAt: -1 }).lean();
     const decrypted = records.map(r => {
       let d = decryptData(r.data);
       if (d && d.data && typeof d.data === 'string') {
@@ -5728,7 +5759,7 @@ apiRouter.get('/api/deal-receives', async (req, res) => {
     if (memoryCache.dealReceives && !req.query._t && !req.query._nocache) {
       return res.json(memoryCache.dealReceives);
     }
-    const records = await DealReceive.find().sort({ createdAt: -1 });
+    const records = await DealReceive.find().sort({ createdAt: -1 }).lean();
     const decrypted = records.map(r => {
       let d = decryptData(r.data);
       if (d && d.data && typeof d.data === 'string') {

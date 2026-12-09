@@ -2591,12 +2591,14 @@ function App() {
             queryClient.setQueryData(QUERY_KEYS.sales, (old = []) =>
               Array.isArray(old) ? old.map(s => isMatch(s) ? { ...s, ...uSale } : s) : []
             );
+            queryClient.invalidateQueries({ queryKey: ['customers'] });
           } else if (event?.action === 'delete' && event?.payload?.id) {
             const delId = String(event.payload.id);
             setSalesRecords(prev => (prev || []).filter(s => String(s._id || s.id) !== delId));
             queryClient.setQueryData(QUERY_KEYS.sales, (old = []) =>
               Array.isArray(old) ? old.filter(s => String(s._id || s.id) !== delId) : []
             );
+            queryClient.invalidateQueries({ queryKey: ['customers'] });
           } else if (event?.action === 'create' && event?.payload?.sale) {
             const nSale = event.payload.sale;
             const nId = String(nSale._id || nSale.id || '');
@@ -2612,6 +2614,7 @@ function App() {
               const exists = arr.some(isMatch);
               return exists ? arr.map(s => isMatch(s) ? { ...s, ...nSale } : s) : [nSale, ...arr];
             });
+            queryClient.invalidateQueries({ queryKey: ['customers'] });
           } else if (event?.action === 'reconnect' || event?.action === 'refresh') {
             if (typeof fetchSales === 'function') fetchSales();
           }

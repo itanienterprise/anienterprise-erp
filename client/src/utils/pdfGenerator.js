@@ -6,7 +6,113 @@ import { preloadBengaliFont, ensureBengaliFont } from './bengaliFontLoader';
 import { computeCustomerBalance, compareTransactions, getIsoDateString, calculatePurchaseRemainingQty } from './helpers';
 import { getAdjustedLcValues, getRecCostingKg, getLcMilestoneFinances, calculateLcConclusion, getLcOpenCostMap, getLcOpenCost } from './lcValueUtils';
 import { api } from './api';
+import { queryClient } from './queryClient';
 import { openPdfDocument, sanitizePdfFileName } from './pdfPreviewHelper';
+
+// Session-level cached logo data URLs to avoid re-fetching /logo.png and re-encoding via canvas on every PDF
+let _cachedLogoDataUrl = null;
+let _cachedLogoPromise = null;
+let _cachedLogoWatermark = null;
+let _cachedLogoWatermarkPromise = null;
+
+const getCachedLogoDataUrl = () => {
+    if (_cachedLogoDataUrl) return Promise.resolve(_cachedLogoDataUrl);
+    if (_cachedLogoPromise) return _cachedLogoPromise;
+    _cachedLogoPromise = new Promise((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+            try {
+                const canvas = document.createElement('canvas');
+                canvas.width = img.width;
+                canvas.height = img.height;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(img, 0, 0);
+                _cachedLogoDataUrl = canvas.toDataURL('image/png');
+                resolve(_cachedLogoDataUrl);
+            } catch {
+                resolve(null);
+            }
+        };
+        img.onerror = () => {
+            _cachedLogoPromise = null;
+            resolve(null);
+        };
+        img.src = '/logo.png';
+    });
+    return _cachedLogoPromise;
+};
+
+const getCachedLogoWithWatermark = () => {
+    if (_cachedLogoWatermark) return Promise.resolve(_cachedLogoWatermark);
+    if (_cachedLogoWatermarkPromise) return _cachedLogoWatermarkPromise;
+    _cachedLogoWatermarkPromise = new Promise((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+            try {
+                const canvas = document.createElement('canvas');
+                canvas.width = img.width;
+                canvas.height = img.height;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(img, 0, 0);
+                const normal = _cachedLogoDataUrl || canvas.toDataURL('image/png');
+                _cachedLogoDataUrl = normal;
+
+                const wmCanvas = document.createElement('canvas');
+                wmCanvas.width = img.width;
+                wmCanvas.height = img.height;
+                const wmCtx = wmCanvas.getContext('2d');
+                wmCtx.globalAlpha = 0.15;
+                wmCtx.drawImage(img, 0, 0);
+                const wm = wmCanvas.toDataURL('image/png');
+
+                _cachedLogoWatermark = { logoImg: normal, watermarkImg: wm };
+                resolve(_cachedLogoWatermark);
+            } catch {
+                resolve({ logoImg: null, watermarkImg: null });
+            }
+        };
+        img.onerror = () => {
+            _cachedLogoWatermarkPromise = null;
+            resolve({ logoImg: null, watermarkImg: null });
+        };
+        img.src = '/logo.png';
+    });
+    return _cachedLogoWatermarkPromise;
+};
+
+// Preload logo and Fraunces font when browser is idle so even the first PDF opens fast
+if (typeof window !== 'undefined') {
+    const warmPdfAssets = () => {
+        getCachedLogoDataUrl().catch(() => {});
+        preloadFrauncesFont().catch(() => {});
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(warmPdfAssets, { timeout: 4000 });
+    } else {
+        setTimeout(warmPdfAssets, 2000);
+    }
+}
+
+const getCachedOrFetchList = async (queryKey, url) => {
+    try {
+        const cached = queryClient.getQueryData(queryKey);
+        if (Array.isArray(cached) && cached.length > 0) {
+            return cached;
+        }
+        const res = await queryClient.ensureQueryData({
+            queryKey,
+            queryFn: async () => {
+                const data = await api.get(url);
+                return Array.isArray(data) ? data : (Array.isArray(data?.data) ? data.data : []);
+            }
+        });
+        return Array.isArray(res) ? res : [];
+    } catch {
+        return [];
+    }
+};
 
 const formatDate = (dateString) => {
     if (!dateString) return '-';
@@ -108,20 +214,7 @@ export const generateMoneyReceiptPDF = async (payment) => {
         doc.circle(0, pageHeight, 30, 'F');
 
         // Load and embed company logo
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         if (logoImg) {
             doc.addImage(logoImg, 'PNG', margin, margin, 22, 22);
@@ -719,20 +812,7 @@ export const generateStockReportPDF = async (stockData, filters, reportType = 's
         const margin = 5;
 
         // Load company logo (same as P&L)
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         // --- Header (identical to P&L) ---
         if (logoImg) {
@@ -2002,14 +2082,7 @@ export const generateSaleInvoicePDF = async (sale, allCustomers = [], docType = 
 
         let customersList = Array.isArray(allCustomers) && allCustomers.length > 0 ? allCustomers : [];
         if (customersList.length === 0) {
-            try {
-                const fetched = await api.get('/api/customers');
-                if (Array.isArray(fetched)) {
-                    customersList = fetched;
-                }
-            } catch (err) {
-                console.warn('Could not fetch customers in generateSaleInvoicePDF:', err);
-            }
+            customersList = await getCachedOrFetchList(['customers'], '/api/customers');
         }
 
         const norm = (s) => (s || '').toString().toLowerCase().replace(/m\/s|m\/s\.|[^a-z0-9]/g, '').trim();
@@ -2095,6 +2168,7 @@ export const generateSaleInvoicePDF = async (sale, allCustomers = [], docType = 
             }
         }
 
+        let invoiceSalesList = [];
         if (customer) {
             let prList = [];
             let pList = [];
@@ -2102,15 +2176,16 @@ export const generateSaleInvoicePDF = async (sale, allCustomers = [], docType = 
             let returnsList = [];
             try {
                 const [prRes, pRes, sRes, rRes] = await Promise.all([
-                    api.get('/api/purchase-receives').catch(() => []),
-                    api.get('/api/purchases').catch(() => []),
-                    api.get('/api/sales').catch(() => []),
-                    api.get('/api/returns').catch(() => [])
+                    getCachedOrFetchList(['purchase-receives'], '/api/purchase-receives'),
+                    getCachedOrFetchList(['purchases'], '/api/purchases'),
+                    getCachedOrFetchList(['sales'], '/api/sales'),
+                    getCachedOrFetchList(['returns'], '/api/returns')
                 ]);
-                prList = Array.isArray(prRes) ? prRes : (Array.isArray(prRes?.data) ? prRes.data : []);
-                pList = Array.isArray(pRes) ? pRes : (Array.isArray(pRes?.data) ? pRes.data : []);
-                salesList = Array.isArray(sRes) ? sRes : (Array.isArray(sRes?.data) ? sRes.data : []);
-                returnsList = Array.isArray(rRes) ? rRes : (Array.isArray(rRes?.data) ? rRes.data : []);
+                prList = prRes;
+                pList = pRes;
+                salesList = sRes;
+                invoiceSalesList = sRes;
+                returnsList = rRes;
             } catch (e) {
                 console.warn('Could not fetch records for invoice balance calculation:', e);
             }
@@ -2512,30 +2587,7 @@ export const generateSaleInvoicePDF = async (sale, allCustomers = [], docType = 
         doc.setFillColor(254, 215, 170);
         doc.circle(0, pageHeight, 30, 'F');
 
-        const { logoImg, watermarkImg } = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                const normal = canvas.toDataURL('image/png');
-
-                const wmCanvas = document.createElement('canvas');
-                wmCanvas.width = img.width;
-                wmCanvas.height = img.height;
-                const wmCtx = wmCanvas.getContext('2d');
-                wmCtx.globalAlpha = 0.15;
-                wmCtx.drawImage(img, 0, 0);
-                const wm = wmCanvas.toDataURL('image/png');
-
-                resolve({ logoImg: normal, watermarkImg: wm });
-            };
-            img.onerror = () => resolve({ logoImg: null, watermarkImg: null });
-            img.src = '/logo.png';
-        });
+        const { logoImg, watermarkImg } = await getCachedLogoWithWatermark();
 
         if (watermarkImg) {
             const wmSize = 95;
@@ -3057,8 +3109,7 @@ export const generateSaleInvoicePDF = async (sale, allCustomers = [], docType = 
 
         let employeesMap = {};
         try {
-            const empRes = await api.get('/api/employees').catch(() => []);
-            const empList = Array.isArray(empRes) ? empRes : (Array.isArray(empRes?.data) ? empRes.data : []);
+            const empList = await getCachedOrFetchList(['employees-lightweight'], '/api/employees?lightweight=true');
             empList.forEach(emp => {
                 let d = emp;
                 if (emp && emp.data && typeof emp.data === 'object') {
@@ -3094,8 +3145,9 @@ export const generateSaleInvoicePDF = async (sale, allCustomers = [], docType = 
         if (!orderCreator && (sale.orderNo || sale.orderId)) {
             const targetOrdNo = (sale.orderNo || sale.orderId || '').toString().trim().toUpperCase();
             try {
-                const salesRes = await api.get('/api/sales').catch(() => []);
-                const allSales = Array.isArray(salesRes) ? salesRes : (Array.isArray(salesRes?.data) ? salesRes.data : []);
+                const allSales = invoiceSalesList.length > 0
+                    ? invoiceSalesList
+                    : await getCachedOrFetchList(['sales'], '/api/sales');
                 const matchedOrder = allSales.find(s => {
                     const sInv = (s.invoiceNo || s.orderNo || '').toString().trim().toUpperCase();
                     return sInv === targetOrdNo;
@@ -3227,20 +3279,7 @@ export const generateProductHistoryPDF = async (productName, category, activeTab
         const sortedSaleData = [...saleData].sort(compareReportHistoryItems);
 
         // Load company logo (same as Stock Report / P&L)
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         // --- Header (identical to Stock Report) ---
         if (logoImg) {
@@ -3982,20 +4021,7 @@ export const generateSalesReportPDF = async (reportData, filters, summary, saleT
         const margin = 5;
 
         // Load company logo (same as Stock Report)
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         // --- Header (matching Stock Report) ---
         if (logoImg) {
@@ -4695,20 +4721,7 @@ export const generateCustomerReportPDF = async (
         });
 
         // Load company logo (same as Stock Report)
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         // --- Header (matching Stock Report) ---
         if (logoImg) {
@@ -4953,20 +4966,7 @@ export const generatePaymentCollectionReportPDF = async (payments, filters, date
         const margin = 10;
 
         // Load company logo (same as Stock Report)
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         // --- Header (same as Stock Report) ---
         if (logoImg) {
@@ -5642,20 +5642,7 @@ export const generateCustomerHistoryPDF = async (customer, historyData, summary,
 
         if (isParty) {
             // --- Header (Matching Stock Report PDF style) ---
-            const logoImg = await new Promise((resolve) => {
-                const img = new Image();
-                img.crossOrigin = 'anonymous';
-                img.onload = () => {
-                    const canvas = document.createElement('canvas');
-                    canvas.width = img.width;
-                    canvas.height = img.height;
-                    const ctx = canvas.getContext('2d');
-                    ctx.drawImage(img, 0, 0);
-                    resolve(canvas.toDataURL('image/png'));
-                };
-                img.onerror = () => resolve(null);
-                img.src = '/logo.png';
-            });
+            const logoImg = await getCachedLogoDataUrl();
 
             if (logoImg) {
                 doc.addImage(logoImg, 'PNG', margin, margin, 18, 18);
@@ -6836,20 +6823,7 @@ export const generateCnFLCWiseReportPDF = async (reportData = [], agentInfo = {}
         const margin = 5;
 
         // Load company logo (same as Stock Report / P&L)
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         // --- Header (identical to Stock Report) ---
         if (logoImg) {
@@ -9241,20 +9215,7 @@ export const generatePayToCustomerVoucherPDF = async (payment) => {
         doc.circle(0, pageHeight, 30, 'F');
 
         // Load and embed company logo
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         if (logoImg) {
             doc.addImage(logoImg, 'PNG', margin, margin, 22, 22);
@@ -9510,20 +9471,7 @@ export const generatePayToCustomerReportPDF = async (payments, filters, dateStr)
         const margin = 10;
 
         // Load company logo
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         // Header
         if (logoImg) {
@@ -10196,20 +10144,7 @@ export const generateProfitLossPDF = async (params) => {
         const margin = 10;
 
         // Load company logo
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         // --- Header (identical to Stock Report) ---
         if (logoImg) {
@@ -11107,20 +11042,7 @@ export const generateSupplierProfileReportPDF = async (supplier, records, filter
         const margin = 5;
 
         // Load company logo (same as Stock Report)
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         // --- Header (identical to Stock Report) ---
         if (logoImg) {
@@ -11379,20 +11301,7 @@ export const generateExporterProfileReportPDF = async (exporter, records, filter
         const margin = 5;
 
         // Load company logo
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         // --- Header ---
         if (logoImg) {
@@ -12107,20 +12016,7 @@ export const generateInsuranceHistoryReportPDF = async ({
         };
 
         // Load company logo (same as stock report)
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         // Logo
         if (logoImg) {
@@ -12509,20 +12405,7 @@ export const generatePattyCashReportPDF = async (records = [], filters = {}, sum
         const margin = 10;
 
         // Load Company Logo
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         // --- Brand Header (Identical to other ERP reports) ---
         if (logoImg) {
@@ -13082,20 +12965,7 @@ export const generateBankStatementPDF = async (statementData = [], meta = {}) =>
         const margin = 10;
 
         // Load company logo (same as Stock Report / P&L)
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         // --- Header (identical to Stock Report) ---
         if (logoImg) {
@@ -13448,20 +13318,7 @@ export const generatePurchaseReportPDF = async (purchases = [], filters = {}, da
         const margin = 9;
 
         // Load company logo (identical to Stock Report)
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         // --- Header (identical to Stock Report & P&L) ---
         if (logoImg) {
@@ -13835,20 +13692,7 @@ export const generatePurchaseReceiveReportPDF = async (purchaseReceives = [], fi
         const margin = 9;
 
         // Load company logo
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         // --- Header ---
         if (logoImg) {
@@ -14363,20 +14207,7 @@ export const generatePurchaseDealReportPDF = async (deals = [], filters = {}, da
         const margin = 9;
 
         // Load company logo
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         // --- Header (ANI ENTERPRISE & Address) ---
         if (logoImg) {
@@ -15009,20 +14840,7 @@ export const generateDealReceiveReportPDF = async (records = [], filters = {}, d
         const margin = 9;
 
         // Load company logo
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         // --- Header (ANI ENTERPRISE & Address) ---
         if (logoImg) {
@@ -15395,20 +15213,7 @@ export const generateFundTransferPDF = async (transfers = [], meta = {}) => {
         const margin = 10;
 
         // Load company logo
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         if (logoImg) {
             doc.addImage(logoImg, 'PNG', margin, margin, 18, 18);
@@ -15692,20 +15497,7 @@ export const generateAllBankAccountsSummaryPDF = async (accountsData = [], meta 
         const margin = 10;
 
         // Load company logo
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         if (logoImg) {
             doc.addImage(logoImg, 'PNG', margin, margin, 18, 18);
@@ -16054,20 +15846,7 @@ export const generateBankDepositReportPDF = async (deposits = [], meta = {}) => 
         const margin = 10;
 
         // Load company logo
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         if (logoImg) {
             doc.addImage(logoImg, 'PNG', margin, margin, 18, 18);
@@ -16413,20 +16192,7 @@ export const generateBankWithdrawalReportPDF = async (withdrawals = [], meta = {
         const margin = 10;
 
         // Load company logo
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         if (logoImg) {
             doc.addImage(logoImg, 'PNG', margin, margin, 18, 18);
@@ -16765,20 +16531,7 @@ export const generateAttendanceReportPDF = async (logs = [], meta = {}) => {
         const margin = 10;
 
         // Load company logo
-        const logoImg = await new Promise((resolve) => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                const canvas = document.createElement('canvas');
-                canvas.width = img.width;
-                canvas.height = img.height;
-                const ctx = canvas.getContext('2d');
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL('image/png'));
-            };
-            img.onerror = () => resolve(null);
-            img.src = '/logo.png';
-        });
+        const logoImg = await getCachedLogoDataUrl();
 
         if (logoImg) {
             doc.addImage(logoImg, 'PNG', margin, margin, 16, 16);
