@@ -13,7 +13,7 @@ import CustomDatePicker from '../../shared/CustomDatePicker';
 import PaginationBar from '../../shared/PaginationBar';
 import { hasPermission } from '../../../utils/permissionHelper';
 import { formatFirstName } from '../IPManagement/IPManagement';
-import { calculateStockData, isLcMatch, calculatePktRemainder, safeParse } from '../../../utils/stockHelpers';
+import { calculateStockData, isLcMatch, isPlaceholderLc, calculatePktRemainder, safeParse } from '../../../utils/stockHelpers';
 import { watchAndScrollToHighlight, computePageForMatch } from '../../../utils/notifNavigation';
 import '../Sale/SaleManagement.css';
 
@@ -1301,7 +1301,11 @@ const OrderManagement = ({
                 });
             }
             if (cleanLc && !isAdvanceLc) {
-                targetBrands = targetBrands.filter(b => isLcMatch(b.lcNo, cleanLc));
+                if (cleanLc === '0000') {
+                    targetBrands = targetBrands.filter(b => isPlaceholderLc(b.lcNo));
+                } else {
+                    targetBrands = targetBrands.filter(b => isLcMatch(b.lcNo, cleanLc));
+                }
             }
             inhouseVal = targetBrands.reduce((sum, b) => {
                 const val = Math.max(0, isBagUom ? (b.inHousePacket ?? b.closingPacket ?? 0) : (b.inHouseQuantity ?? b.closingQuantity ?? 0));
@@ -1349,7 +1353,7 @@ const OrderManagement = ({
 
                 const isBrandMatch = !targetBrand || !b || targetBrand === b || targetBrand.replace(/\s+/g, ' ') === b.replace(/\s+/g, ' ');
                 const isWhMatch = !targetWh || !w || targetWh === w;
-                const isLcMatchVal = !targetLc || !l || targetLc === l || isLcMatch(l, targetLc);
+                const isLcMatchVal = !targetLc || !l || targetLc === l || (targetLc === '0000' && isPlaceholderLc(l)) || (l === '0000' && isPlaceholderLc(targetLc)) || isLcMatch(l, targetLc);
 
                 if (isBrandMatch && isWhMatch && isLcMatchVal) {
                     const q = isBagUom ? (parseFloat(be.packet || be.bag) || 0) : (parseFloat(be.quantity) || 0);
@@ -1517,7 +1521,7 @@ const OrderManagement = ({
                 const lcStockTotals = new Map();
                 brandList.forEach(b => {
                     const bLc = (b.lcNo || '').trim();
-                    if (!bLc || bLc === '-' || bLc === '—' || bLc === '--') return;
+                    const isBlankLc = isPlaceholderLc(bLc);
                     if (cleanTargetBrand) {
                         const bBrand = norm(b.brand);
                         if (bBrand !== cleanTargetBrand) return;
@@ -1526,7 +1530,7 @@ const OrderManagement = ({
                         ? safeParse(b.saleableQuantity)
                         : (safeParse(b.inHouseQuantity) - safeParse(b.orderQuantity));
 
-                    const key = bLc.toLowerCase();
+                    const key = isBlankLc ? '0000' : bLc.toLowerCase();
                     lcStockTotals.set(key, (lcStockTotals.get(key) || 0) + saleable);
                 });
 
@@ -1551,7 +1555,7 @@ const OrderManagement = ({
                             filtered.push({
                                 _id: `stock-lc-${stkLc}`,
                                 lcNo: stkLc,
-                                importerName: 'Stock Entry',
+                                importerName: stkLc === '0000' ? 'No LC / Opening Stock' : 'Stock Entry',
                                 productName: targetProd,
                                 brand: targetBrand
                             });
@@ -4200,7 +4204,8 @@ const OrderManagement = ({
                                             if (Math.round(salQty) === 0) return;
 
                                             const bLc = (b.lcNo || '').trim().toLowerCase();
-                                            if (bLc && bLc !== '—' && selectedBrandLcs.has(`${bBrand}:::${bLc}`)) return;
+                                            const effBLc = isPlaceholderLc(bLc) ? '0000' : bLc;
+                                            if (effBLc && selectedBrandLcs.has(`${bBrand}:::${effBLc}`)) return;
 
                                             const dedupKey = `${bBrand}:::${bLc}:::${whName.toLowerCase()}`;
                                             if (seenBrandLcWh.has(dedupKey)) return;
@@ -4284,7 +4289,7 @@ const OrderManagement = ({
                                                                                 <td className="px-5 py-3 text-center whitespace-nowrap align-middle">
                                                                                     <span
                                                                                         onClick={() => {
-                                                                                            if (!brand.lcNo || brand.lcNo === '—') return;
+                                                                                            const targetLcVal = isPlaceholderLc(brand.lcNo) ? '0000' : brand.lcNo;
                                                                                             const norm = str => (str || '').trim().toLowerCase().replace(/\s+/g, ' ');
                                                                                             const targetBrand = norm(brand.brand);
                                                                                             const entryIndex = (item.brandEntries || []).findIndex(e => {
@@ -4294,11 +4299,11 @@ const OrderManagement = ({
                                                                                                 return bName === targetBrand && !(e.lcNo && e.lcNo.trim()) && (!bWh || !whName || whName === bWh);
                                                                                             });
                                                                                             if (entryIndex >= 0) {
-                                                                                                handleLcSelect(brand.lcNo, productIndex, entryIndex);
+                                                                                                handleLcSelect(targetLcVal, productIndex, entryIndex);
                                                                                             }
                                                                                         }}
                                                                                         className="text-sm text-purple-800 bg-purple-50/60 hover:bg-purple-100 hover:text-purple-900 px-3 py-1 rounded-xl font-bold inline-block cursor-pointer transition-all active:scale-95"
-                                                                                        title="Click to select this LC"
+                                                                                        title={isPlaceholderLc(brand.lcNo) ? "Click to select No LC stock (0000)" : "Click to select this LC"}
                                                                                     >
                                                                                         {brand.lcNo || '—'}
                                                                                     </span>
@@ -4457,7 +4462,7 @@ const OrderManagement = ({
                                                                             <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">LC No</span>
                                                                             <span
                                                                                 onClick={() => {
-                                                                                    if (!brand.lcNo || brand.lcNo === '—') return;
+                                                                                    const targetLcVal = isPlaceholderLc(brand.lcNo) ? '0000' : brand.lcNo;
                                                                                     const norm = str => (str || '').trim().toLowerCase().replace(/\s+/g, ' ');
                                                                                     const targetBrand = norm(brand.brand);
                                                                                     const entryIndex = (item.brandEntries || []).findIndex(e => {
@@ -4467,16 +4472,14 @@ const OrderManagement = ({
                                                                                         return bName === targetBrand && !(e.lcNo && e.lcNo.trim()) && (!bWh || !whName || whName === bWh);
                                                                                     });
                                                                                     if (entryIndex >= 0) {
-                                                                                        handleLcSelect(brand.lcNo, productIndex, entryIndex);
+                                                                                        handleLcSelect(targetLcVal, productIndex, entryIndex);
                                                                                     }
                                                                                 }}
                                                                                 className="text-xs text-purple-800 bg-purple-50 hover:bg-purple-100 px-2.5 py-1 rounded-xl font-bold cursor-pointer transition-all active:scale-95 inline-flex items-center gap-1.5"
-                                                                                title="Click to select this LC"
+                                                                                title={isPlaceholderLc(brand.lcNo) ? "Click to select No LC stock (0000)" : "Click to select this LC"}
                                                                             >
                                                                                 <span>{brand.lcNo || '—'}</span>
-                                                                                {brand.lcNo && brand.lcNo !== '—' && (
-                                                                                    <span className="text-[9px] text-purple-600 font-semibold">(tap to select)</span>
-                                                                                )}
+                                                                                <span className="text-[9px] text-purple-600 font-semibold">(tap to select)</span>
                                                                             </span>
                                                                         </div>
 
