@@ -207,7 +207,7 @@ axios.interceptors.response.use((response) => {
     }
     if (error.response && error.response.status === 401) {
         const reqUrl = error.config?._originalUrl || error.config?.url || '';
-        if (!reqUrl.includes('/api/auth/login') && !reqUrl.includes('/api/auth/check')) {
+        if (!reqUrl.includes('/api/auth/login') && !reqUrl.includes('/api/auth/check') && !reqUrl.includes('/api/auth/mfa/')) {
             if (typeof window !== 'undefined') {
                 window.dispatchEvent(new CustomEvent('erp:auth_unauthorized'));
             }

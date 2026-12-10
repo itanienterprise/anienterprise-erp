@@ -6,6 +6,7 @@ import { queryClient } from '../../../utils/queryClient';
 import { QUERY_KEYS } from '../../../hooks/useQueries';
 import { compressImage } from '../../../utils/imageCompressor';
 import { safeStorage, sanitizeUserForStorage } from '../../../utils/storageHelper';
+import { checkPasswordPolicy } from '../../../utils/passwordPolicy';
 import './Profile.css';
 
 const Profile = ({ currentUser, onClose, onPhotoUpdate, onProfileUpdate }) => {
@@ -27,6 +28,22 @@ const Profile = ({ currentUser, onClose, onPhotoUpdate, onProfileUpdate }) => {
     const [passwordStatus, setPasswordStatus] = useState({ type: '', message: '' });
     const [isSaving, setIsSaving] = useState(false);
     const [saveStatus, setSaveStatus] = useState({ type: '', message: '' });
+
+    // MFA management state
+    const [mfaStatus, setMfaStatus] = useState(null);
+    const [smtpConfigured, setSmtpConfigured] = useState(true);
+    const [mfaLoading, setMfaLoading] = useState(false);
+    const [mfaAlert, setMfaAlert] = useState({ type: '', message: '' });
+    const [totpSetupData, setTotpSetupData] = useState(null);
+    const [totpVerifyCode, setTotpVerifyCode] = useState('');
+    const [copiedSecretKey, setCopiedSecretKey] = useState(false);
+    const [emailSetupSent, setEmailSetupSent] = useState(false);
+    const [emailSetupCode, setEmailSetupCode] = useState('');
+    const [emailResendCooldown, setEmailResendCooldown] = useState(0);
+    const [mfaActionPrompt, setMfaActionPrompt] = useState(null); // { action: 'disable-totp' | 'disable-email' | 'regen-codes', label: '' }
+    const [mfaConfirmPassword, setMfaConfirmPassword] = useState('');
+    const [newRecoveryCodes, setNewRecoveryCodes] = useState(null);
+    const [copiedRecovery, setCopiedRecovery] = useState(false);
 
     // Photo upload state
     const [photoPreview, setPhotoPreview] = useState(null);
@@ -56,11 +73,39 @@ const Profile = ({ currentUser, onClose, onPhotoUpdate, onProfileUpdate }) => {
         return () => { isMounted = false; };
     }, [currentUser]);
 
+    useEffect(() => {
+        if (emailResendCooldown <= 0) return;
+        const timer = setInterval(() => {
+            setEmailResendCooldown((prev) => (prev > 1 ? prev - 1 : 0));
+        }, 1000);
+        return () => clearInterval(timer);
+    }, [emailResendCooldown]);
+
+    const fetchMfaStatus = async () => {
+        try {
+            const res = await axios.get(`${API_BASE_URL}/api/auth/mfa/status`);
+            if (res.data) {
+                setMfaStatus(res.data);
+                if (typeof res.data.smtpConfigured === 'boolean') {
+                    setSmtpConfigured(res.data.smtpConfigured);
+                }
+            }
+        } catch (err) {
+            console.error('Error fetching MFA status:', err);
+        }
+    };
+
     const fetchEmployeeDetails = async (isMounted) => {
         try {
             const response = await axios.get(`${API_BASE_URL}/api/profile`);
             if (response.data && isMounted) {
                 setEmployeeData(response.data);
+                if (response.data.mfa) {
+                    setMfaStatus(response.data.mfa);
+                }
+                if (typeof response.data.smtpConfigured === 'boolean') {
+                    setSmtpConfigured(response.data.smtpConfigured);
+                }
                 if (response.data.profilePhoto) {
                     setPhotoPreview(response.data.profilePhoto);
                     onPhotoUpdate?.(response.data.profilePhoto, response.data.avatarPhoto);
@@ -133,6 +178,7 @@ const Profile = ({ currentUser, onClose, onPhotoUpdate, onProfileUpdate }) => {
                 queryClient.invalidateQueries({ queryKey: QUERY_KEYS.profile });
 
                 setSaveStatus({ type: 'success', message: 'Profile updated successfully!' });
+                fetchMfaStatus();
                 setTimeout(() => setSaveStatus({ type: '', message: '' }), 2500);
             } else {
                 setSaveStatus({ type: 'error', message: response.data?.message || 'Failed to update profile. Please try again.' });
@@ -154,8 +200,9 @@ const Profile = ({ currentUser, onClose, onPhotoUpdate, onProfileUpdate }) => {
             return;
         }
 
-        if (passwordData.newPassword.length < 6) {
-            setPasswordStatus({ type: 'error', message: 'Password must be at least 6 characters' });
+        const policyResult = checkPasswordPolicy(passwordData.newPassword);
+        if (!policyResult.valid) {
+            setPasswordStatus({ type: 'error', message: policyResult.message });
             return;
         }
 
@@ -184,6 +231,183 @@ const Profile = ({ currentUser, onClose, onPhotoUpdate, onProfileUpdate }) => {
         } finally {
             setIsSaving(false);
         }
+    };
+
+    // ─── MFA Management Handlers ───────────────────────────────────────────────
+
+    const handleStartTotpSetup = async () => {
+        setMfaLoading(true);
+        setMfaAlert({ type: '', message: '' });
+        try {
+            const res = await axios.post(`${API_BASE_URL}/api/auth/mfa/totp/setup`);
+            if (res.data?.success) {
+                setTotpSetupData(res.data);
+                setTotpVerifyCode('');
+            }
+        } catch (err) {
+            setMfaAlert({ type: 'error', message: err.response?.data?.message || 'Failed to start Google Authenticator setup.' });
+        } finally {
+            setMfaLoading(false);
+        }
+    };
+
+    const handleConfirmTotpSetup = async (e) => {
+        e.preventDefault();
+        if (totpVerifyCode.length < 6) return;
+        setMfaLoading(true);
+        setMfaAlert({ type: '', message: '' });
+        try {
+            const res = await axios.post(`${API_BASE_URL}/api/auth/mfa/totp/verify-setup`, { code: totpVerifyCode });
+            if (res.data?.success) {
+                setTotpSetupData(null);
+                setTotpVerifyCode('');
+                if (res.data.mfa) setMfaStatus(res.data.mfa);
+                if (Array.isArray(res.data.recoveryCodes) && res.data.recoveryCodes.length > 0) {
+                    setNewRecoveryCodes(res.data.recoveryCodes);
+                }
+                setMfaAlert({ type: 'success', message: res.data.message || 'Google Authenticator enabled!' });
+            }
+        } catch (err) {
+            setMfaAlert({ type: 'error', message: err.response?.data?.message || 'Invalid 6-digit code.' });
+        } finally {
+            setMfaLoading(false);
+        }
+    };
+
+    const handleSendEmailSetupCode = async () => {
+        if (emailResendCooldown > 0) return;
+        setMfaLoading(true);
+        setMfaAlert({ type: '', message: '' });
+        try {
+            const res = await axios.post(`${API_BASE_URL}/api/auth/mfa/email/send-setup-code`, {
+                email: formData.email || employeeData?.email || ''
+            });
+            if (res.data?.success) {
+                setEmailSetupSent(true);
+                setEmailSetupCode('');
+                setEmailResendCooldown(res.data.resendCooldownSeconds || 60);
+                setMfaAlert({ type: 'success', message: res.data.message || 'Verification code sent to your email.' });
+            }
+        } catch (err) {
+            if (err.response?.data?.resendCooldownSeconds) {
+                setEmailResendCooldown(err.response.data.resendCooldownSeconds);
+            }
+            setMfaAlert({ type: 'error', message: err.response?.data?.message || 'Failed to send verification email.' });
+        } finally {
+            setMfaLoading(false);
+        }
+    };
+
+    const handleConfirmEmailSetup = async (e) => {
+        e.preventDefault();
+        if (emailSetupCode.length < 6) return;
+        setMfaLoading(true);
+        setMfaAlert({ type: '', message: '' });
+        try {
+            const res = await axios.post(`${API_BASE_URL}/api/auth/mfa/email/verify-setup`, { code: emailSetupCode });
+            if (res.data?.success) {
+                setEmailSetupSent(false);
+                setEmailSetupCode('');
+                if (res.data.mfa) setMfaStatus(res.data.mfa);
+                if (Array.isArray(res.data.recoveryCodes) && res.data.recoveryCodes.length > 0) {
+                    setNewRecoveryCodes(res.data.recoveryCodes);
+                }
+                setMfaAlert({ type: 'success', message: res.data.message || 'Email OTP enabled!' });
+            }
+        } catch (err) {
+            setMfaAlert({ type: 'error', message: err.response?.data?.message || 'Invalid email verification code.' });
+        } finally {
+            setMfaLoading(false);
+        }
+    };
+
+    const handleSetPreferredMethod = async (method) => {
+        setMfaLoading(true);
+        setMfaAlert({ type: '', message: '' });
+        try {
+            const res = await axios.put(`${API_BASE_URL}/api/auth/mfa/preferred`, { method });
+            if (res.data?.success) {
+                if (res.data.mfa) setMfaStatus(res.data.mfa);
+                setMfaAlert({ type: 'success', message: res.data.message });
+            }
+        } catch (err) {
+            setMfaAlert({ type: 'error', message: err.response?.data?.message || 'Could not update default method.' });
+        } finally {
+            setMfaLoading(false);
+        }
+    };
+
+    const handleConfirmSensitiveMfaAction = async (e) => {
+        e.preventDefault();
+        if (!mfaActionPrompt || !mfaConfirmPassword) return;
+        setMfaLoading(true);
+        setMfaAlert({ type: '', message: '' });
+        try {
+            if (mfaActionPrompt.action === 'regen-codes') {
+                const res = await axios.post(`${API_BASE_URL}/api/auth/mfa/recovery-codes/regenerate`, {
+                    currentPassword: mfaConfirmPassword
+                });
+                if (res.data?.success) {
+                    setNewRecoveryCodes(res.data.recoveryCodes || []);
+                    if (res.data.mfa) setMfaStatus(res.data.mfa);
+                    setMfaActionPrompt(null);
+                    setMfaConfirmPassword('');
+                    setMfaAlert({ type: 'success', message: res.data.message });
+                }
+            } else {
+                const methodToDisable = mfaActionPrompt.action === 'disable-totp' ? 'totp' : 'email';
+                const res = await axios.post(`${API_BASE_URL}/api/auth/mfa/disable`, {
+                    currentPassword: mfaConfirmPassword,
+                    method: methodToDisable
+                });
+                if (res.data?.success) {
+                    if (res.data.mfa) setMfaStatus(res.data.mfa);
+                    setMfaActionPrompt(null);
+                    setMfaConfirmPassword('');
+                    setMfaAlert({ type: 'success', message: res.data.message });
+                }
+            }
+        } catch (err) {
+            setMfaAlert({ type: 'error', message: err.response?.data?.message || 'Action failed. Please check your password.' });
+        } finally {
+            setMfaLoading(false);
+        }
+    };
+
+    const copyToClipboard = async (text, setter) => {
+        try {
+            await navigator.clipboard.writeText(text);
+        } catch (_) {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            document.body.removeChild(ta);
+        }
+        setter(true);
+        setTimeout(() => setter(false), 2000);
+    };
+
+    const downloadRecoveryCodesFile = (codes) => {
+        const content = [
+            'ANI Enterprise ERP — MFA Recovery Codes',
+            `Account: ${currentUser?.username || 'user'}`,
+            `Generated: ${new Date().toLocaleString()}`,
+            '',
+            'Each code can be used ONCE if you lose access to Google Authenticator or Email.',
+            '',
+            ...(codes || []).map((c, i) => `${i + 1}. ${c}`)
+        ].join('\n');
+        const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `ANI-ERP-Recovery-Codes-${currentUser?.username || 'account'}.txt`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
     };
 
     // ─── Photo Upload Helpers & Live Canvas Cropper ────────────────────────────
@@ -767,57 +991,362 @@ const Profile = ({ currentUser, onClose, onPhotoUpdate, onProfileUpdate }) => {
                             </div>
                         ) : (
                             /* Security Tab */
-                            <form onSubmit={handlePasswordChange} className="space-y-4">
-                                <div className="profile-edit-group">
-                                    <label className="profile-input-label">Current Password</label>
-                                    <input
-                                        type="password"
-                                        className="profile-drawer-input"
-                                        value={passwordData.currentPassword}
-                                        onChange={(e) => setPasswordData({ ...passwordData, currentPassword: e.target.value })}
-                                        placeholder="••••••••"
-                                        required
-                                    />
+                            <div className="space-y-5">
+                                {/* ─── Two-Factor Authentication (MFA) Section ─── */}
+                                <div className="profile-mfa-section">
+                                    <div className="profile-mfa-header">
+                                        <div>
+                                            <div className="profile-mfa-title">Two-Factor Authentication</div>
+                                            <div className="profile-mfa-subtitle">Mandatory for all accounts</div>
+                                        </div>
+                                        <span className={`profile-mfa-badge ${mfaStatus?.enabled ? 'profile-mfa-badge--on' : 'profile-mfa-badge--warn'}`}>
+                                            {mfaStatus?.enabled ? 'Protected' : 'Setup Needed'}
+                                        </span>
+                                    </div>
+
+                                    {mfaAlert.message && (
+                                        <p className={`profile-status-message ${mfaAlert.type === 'error' ? 'profile-status--error' : 'profile-status--success'}`}>
+                                            {mfaAlert.message}
+                                        </p>
+                                    )}
+
+                                    {/* Google Authenticator Row */}
+                                    <div className="profile-mfa-row">
+                                        <div className="profile-mfa-row-info">
+                                            <div className="profile-mfa-row-title">
+                                                Google Authenticator
+                                                {mfaStatus?.methods?.totp && <span className="profile-mfa-tag">Active</span>}
+                                            </div>
+                                            <div className="profile-mfa-row-desc">6-digit code from Google Authenticator app</div>
+                                        </div>
+                                        <div className="profile-mfa-row-actions">
+                                            {mfaStatus?.methods?.totp ? (
+                                                <>
+                                                    <button
+                                                        type="button"
+                                                        className="profile-mfa-btn"
+                                                        onClick={handleStartTotpSetup}
+                                                        disabled={mfaLoading}
+                                                    >
+                                                        Reconfigure
+                                                    </button>
+                                                    {mfaStatus?.methods?.email && (
+                                                        <button
+                                                            type="button"
+                                                            className="profile-mfa-btn profile-mfa-btn--danger"
+                                                            onClick={() => {
+                                                                setMfaActionPrompt({ action: 'disable-totp', label: 'Disable Google Authenticator' });
+                                                                setMfaConfirmPassword('');
+                                                            }}
+                                                            disabled={mfaLoading}
+                                                        >
+                                                            Disable
+                                                        </button>
+                                                    )}
+                                                </>
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    className="profile-mfa-btn profile-mfa-btn--primary"
+                                                    onClick={handleStartTotpSetup}
+                                                    disabled={mfaLoading}
+                                                >
+                                                    Enable
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {/* Inline Google Authenticator QR Setup */}
+                                    {totpSetupData && (
+                                        <form onSubmit={handleConfirmTotpSetup} className="profile-mfa-setup-box">
+                                            <div className="profile-mfa-qr-wrap">
+                                                <img src={totpSetupData.qrCodeDataUrl} alt="Google Authenticator QR" className="profile-mfa-qr-img" />
+                                            </div>
+                                            <div className="profile-mfa-help">
+                                                Scan in <strong>Google Authenticator</strong> or copy key:
+                                            </div>
+                                            <div className="profile-mfa-secret-row">
+                                                <code>{totpSetupData.manualSecret}</code>
+                                                <button
+                                                    type="button"
+                                                    className="profile-mfa-btn"
+                                                    onClick={() => copyToClipboard(totpSetupData.manualSecret, setCopiedSecretKey)}
+                                                >
+                                                    {copiedSecretKey ? 'Copied!' : 'Copy'}
+                                                </button>
+                                            </div>
+                                            {totpSetupData.otpauthUrl && (
+                                                <a href={totpSetupData.otpauthUrl} className="profile-mfa-deeplink">
+                                                    Open directly in Authenticator App →
+                                                </a>
+                                            )}
+                                            <input
+                                                type="text"
+                                                inputMode="numeric"
+                                                maxLength={6}
+                                                className="profile-drawer-input profile-mfa-otp-input"
+                                                placeholder="Enter 6-digit code"
+                                                value={totpVerifyCode}
+                                                onChange={(e) => setTotpVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                                                required
+                                            />
+                                            <div className="profile-mfa-inline-actions">
+                                                <button type="button" className="profile-mfa-btn" onClick={() => setTotpSetupData(null)}>
+                                                    Cancel
+                                                </button>
+                                                <button type="submit" className="profile-mfa-btn profile-mfa-btn--primary" disabled={mfaLoading || totpVerifyCode.length < 6}>
+                                                    {mfaLoading ? 'Verifying...' : 'Confirm & Activate'}
+                                                </button>
+                                            </div>
+                                        </form>
+                                    )}
+
+                                    {/* Email OTP Row */}
+                                    <div className="profile-mfa-row">
+                                        <div className="profile-mfa-row-info">
+                                            <div className="profile-mfa-row-title">
+                                                Email Verification (OTP)
+                                                {mfaStatus?.methods?.email && <span className="profile-mfa-tag">Active</span>}
+                                            </div>
+                                            <div className="profile-mfa-row-desc">
+                                                {mfaStatus?.email || formData.email || 'Add an email in Info tab first'}
+                                            </div>
+                                        </div>
+                                        <div className="profile-mfa-row-actions">
+                                            {mfaStatus?.methods?.email ? (
+                                                mfaStatus?.methods?.totp ? (
+                                                    <button
+                                                        type="button"
+                                                        className="profile-mfa-btn profile-mfa-btn--danger"
+                                                        onClick={() => {
+                                                            setMfaActionPrompt({ action: 'disable-email', label: 'Disable Email OTP' });
+                                                            setMfaConfirmPassword('');
+                                                        }}
+                                                        disabled={mfaLoading}
+                                                    >
+                                                        Disable
+                                                    </button>
+                                                ) : (
+                                                    <span className="profile-mfa-lock-hint" title="Enable Google Authenticator before disabling Email OTP">Required</span>
+                                                )
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    className="profile-mfa-btn profile-mfa-btn--primary"
+                                                    onClick={handleSendEmailSetupCode}
+                                                    disabled={mfaLoading || emailResendCooldown > 0 || !(mfaStatus?.email || formData.email)}
+                                                >
+                                                    {emailResendCooldown > 0 ? `Wait ${emailResendCooldown}s` : 'Enable'}
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {!smtpConfigured && !mfaStatus?.methods?.email && (
+                                        <div className="profile-mfa-help" style={{ color: '#fbbf24' }}>
+                                            Note: SMTP email service must be configured on the server before Email OTP codes can be delivered.
+                                        </div>
+                                    )}
+
+                                    {/* Inline Email OTP Verification Box */}
+                                    {emailSetupSent && (
+                                        <form onSubmit={handleConfirmEmailSetup} className="profile-mfa-setup-box">
+                                            <div className="profile-mfa-help">
+                                                Enter the 6-digit code emailed to <strong>{mfaStatus?.email || formData.email}</strong>:
+                                            </div>
+                                            <input
+                                                type="text"
+                                                inputMode="numeric"
+                                                maxLength={6}
+                                                className="profile-drawer-input profile-mfa-otp-input"
+                                                placeholder="000000"
+                                                value={emailSetupCode}
+                                                onChange={(e) => setEmailSetupCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                                                required
+                                            />
+                                            <div className="profile-mfa-inline-actions">
+                                                <button type="button" className="profile-mfa-btn" onClick={() => setEmailSetupSent(false)}>
+                                                    Cancel
+                                                </button>
+                                                <button type="submit" className="profile-mfa-btn profile-mfa-btn--primary" disabled={mfaLoading || emailSetupCode.length < 6}>
+                                                    {mfaLoading ? 'Verifying...' : 'Confirm Email OTP'}
+                                                </button>
+                                            </div>
+                                        </form>
+                                    )}
+
+                                    {/* Default Method Selector (when both are enabled) */}
+                                    {mfaStatus?.methods?.totp && mfaStatus?.methods?.email && (
+                                        <div className="profile-mfa-pref-row">
+                                            <span className="profile-mfa-help">Default on login:</span>
+                                            <div className="profile-mfa-pref-pills">
+                                                <button
+                                                    type="button"
+                                                    className={`profile-mfa-btn${mfaStatus.preferredMethod === 'totp' ? ' profile-mfa-btn--primary' : ''}`}
+                                                    onClick={() => handleSetPreferredMethod('totp')}
+                                                    disabled={mfaLoading}
+                                                >
+                                                    Authenticator
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className={`profile-mfa-btn${mfaStatus.preferredMethod === 'email' ? ' profile-mfa-btn--primary' : ''}`}
+                                                    onClick={() => handleSetPreferredMethod('email')}
+                                                    disabled={mfaLoading}
+                                                >
+                                                    Email OTP
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
+
+                                    {/* Recovery Codes Row */}
+                                    {mfaStatus?.enabled && (
+                                        <div className="profile-mfa-row">
+                                            <div className="profile-mfa-row-info">
+                                                <div className="profile-mfa-row-title">Backup Recovery Codes</div>
+                                                <div className="profile-mfa-row-desc">
+                                                    {mfaStatus.recoveryCodesRemaining} of {mfaStatus.recoveryCodesTotal || 8} unused
+                                                </div>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                className="profile-mfa-btn"
+                                                onClick={() => {
+                                                    setMfaActionPrompt({ action: 'regen-codes', label: 'Regenerate Recovery Codes' });
+                                                    setMfaConfirmPassword('');
+                                                }}
+                                                disabled={mfaLoading}
+                                            >
+                                                Regenerate
+                                            </button>
+                                        </div>
+                                    )}
+
+                                    {/* Password Confirmation Prompt for sensitive MFA actions */}
+                                    {mfaActionPrompt && (
+                                        <form onSubmit={handleConfirmSensitiveMfaAction} className="profile-mfa-setup-box">
+                                            <div className="profile-mfa-help">
+                                                Enter your current password to <strong>{mfaActionPrompt.label}</strong>:
+                                            </div>
+                                            <input
+                                                type="password"
+                                                className="profile-drawer-input"
+                                                placeholder="Current password"
+                                                value={mfaConfirmPassword}
+                                                onChange={(e) => setMfaConfirmPassword(e.target.value)}
+                                                required
+                                            />
+                                            <div className="profile-mfa-inline-actions">
+                                                <button type="button" className="profile-mfa-btn" onClick={() => setMfaActionPrompt(null)}>
+                                                    Cancel
+                                                </button>
+                                                <button type="submit" className="profile-mfa-btn profile-mfa-btn--primary" disabled={mfaLoading || !mfaConfirmPassword}>
+                                                    {mfaLoading ? 'Processing...' : 'Confirm'}
+                                                </button>
+                                            </div>
+                                        </form>
+                                    )}
+
+                                    {/* Newly Generated Recovery Codes Display */}
+                                    {Array.isArray(newRecoveryCodes) && newRecoveryCodes.length > 0 && (
+                                        <div className="profile-mfa-setup-box">
+                                            <div className="profile-mfa-help" style={{ color: '#86efac' }}>
+                                                <strong>Save these 8 recovery codes now</strong> — shown only once:
+                                            </div>
+                                            <div className="profile-mfa-codes-grid">
+                                                {newRecoveryCodes.map((c, idx) => (
+                                                    <code key={idx} className="profile-mfa-code-item">{c}</code>
+                                                ))}
+                                            </div>
+                                            <div className="profile-mfa-inline-actions">
+                                                <button type="button" className="profile-mfa-btn" onClick={() => copyToClipboard(newRecoveryCodes.join('\n'), setCopiedRecovery)}>
+                                                    {copiedRecovery ? 'Copied!' : 'Copy All'}
+                                                </button>
+                                                <button type="button" className="profile-mfa-btn" onClick={() => downloadRecoveryCodesFile(newRecoveryCodes)}>
+                                                    Download .txt
+                                                </button>
+                                                <button type="button" className="profile-mfa-btn profile-mfa-btn--primary" onClick={() => setNewRecoveryCodes(null)}>
+                                                    Done
+                                                </button>
+                                            </div>
+                                        </div>
+                                    )}
                                 </div>
 
-                                <div className="profile-edit-group">
-                                    <label className="profile-input-label">New Password</label>
-                                    <input
-                                        type="password"
-                                        className="profile-drawer-input"
-                                        value={passwordData.newPassword}
-                                        onChange={(e) => setPasswordData({ ...passwordData, newPassword: e.target.value })}
-                                        placeholder="••••••••"
-                                        required
-                                    />
-                                </div>
+                                <div className="profile-security-divider" />
 
-                                <div className="profile-edit-group">
-                                    <label className="profile-input-label">Confirm New Password</label>
-                                    <input
-                                        type="password"
-                                        className="profile-drawer-input"
-                                        value={passwordData.confirmPassword}
-                                        onChange={(e) => setPasswordData({ ...passwordData, confirmPassword: e.target.value })}
-                                        placeholder="••••••••"
-                                        required
-                                    />
-                                </div>
+                                {/* ─── Change Password Section (Enforced Policy) ─── */}
+                                <form onSubmit={handlePasswordChange} className="space-y-3">
+                                    <div className="profile-mfa-title" style={{ marginBottom: '2px' }}>Change Password</div>
+                                    <div className="profile-edit-group">
+                                        <label className="profile-input-label">Current Password</label>
+                                        <input
+                                            type="password"
+                                            className="profile-drawer-input"
+                                            value={passwordData.currentPassword}
+                                            onChange={(e) => setPasswordData({ ...passwordData, currentPassword: e.target.value })}
+                                            placeholder="••••••••"
+                                            required
+                                        />
+                                    </div>
 
-                                {passwordStatus.message && (
-                                    <p className={`profile-status-message ${passwordStatus.type === 'error' ? 'profile-status--error' : 'profile-status--success'}`}>
-                                        {passwordStatus.message}
-                                    </p>
-                                )}
+                                    <div className="profile-edit-group">
+                                        <label className="profile-input-label">New Password</label>
+                                        <input
+                                            type="password"
+                                            className="profile-drawer-input"
+                                            value={passwordData.newPassword}
+                                            onChange={(e) => setPasswordData({ ...passwordData, newPassword: e.target.value })}
+                                            placeholder="Min 8 chars, 1 uppercase, 1 special"
+                                            required
+                                        />
+                                        {(() => {
+                                            const pCheck = checkPasswordPolicy(passwordData.newPassword);
+                                            return (
+                                                <div className="profile-pwd-rules">
+                                                    <span className={pCheck.checks.minLength ? 'ok' : ''}>
+                                                        {pCheck.checks.minLength ? '✓' : '○'} At least 8 characters
+                                                    </span>
+                                                    <span className={pCheck.checks.uppercase ? 'ok' : ''}>
+                                                        {pCheck.checks.uppercase ? '✓' : '○'} 1 uppercase letter (A-Z)
+                                                    </span>
+                                                    <span className={pCheck.checks.specialChar ? 'ok' : ''}>
+                                                        {pCheck.checks.specialChar ? '✓' : '○'} 1 special character (!@#$...)
+                                                    </span>
+                                                </div>
+                                            );
+                                        })()}
+                                    </div>
 
-                                <button
-                                    type="submit"
-                                    className="profile-submit-btn"
-                                    disabled={isSaving}
-                                >
-                                    {isSaving ? 'Updating...' : 'Update Password'}
-                                </button>
-                            </form>
+                                    <div className="profile-edit-group">
+                                        <label className="profile-input-label">Confirm New Password</label>
+                                        <input
+                                            type="password"
+                                            className="profile-drawer-input"
+                                            value={passwordData.confirmPassword}
+                                            onChange={(e) => setPasswordData({ ...passwordData, confirmPassword: e.target.value })}
+                                            placeholder="••••••••"
+                                            required
+                                        />
+                                    </div>
+
+                                    {passwordStatus.message && (
+                                        <p className={`profile-status-message ${passwordStatus.type === 'error' ? 'profile-status--error' : 'profile-status--success'}`}>
+                                            {passwordStatus.message}
+                                        </p>
+                                    )}
+
+                                    <button
+                                        type="submit"
+                                        className="profile-submit-btn"
+                                        disabled={isSaving}
+                                    >
+                                        {isSaving ? 'Updating...' : 'Update Password'}
+                                    </button>
+                                </form>
+                            </div>
                         )}
                     </div>
                 </div>

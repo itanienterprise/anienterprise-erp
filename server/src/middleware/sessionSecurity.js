@@ -12,9 +12,14 @@ function safeCompare(a, b) {
 }
 
 /**
- * Extract clean client IP address
+ * Extract clean client IP address (Cloudflare CF-Connecting-IP -> X-Forwarded-For -> socket)
  */
 function getClientIp(req) {
+  const cfIp = req.headers['cf-connecting-ip'];
+  if (cfIp && typeof cfIp === 'string') {
+    const cleanCf = cfIp.trim().replace(/^::ffff:/, '');
+    if (cleanCf) return cleanCf;
+  }
   const forwarded = req.headers['x-forwarded-for'];
   if (forwarded) {
     const first = forwarded.split(',')[0].trim();
@@ -152,6 +157,12 @@ const sessionSecurityMiddleware = (req, res, next) => {
     '/api/auth/login',
     '/api/auth/logout',
     '/api/auth/check',
+    '/api/auth/mfa/verify',
+    '/api/auth/mfa/send-email',
+    '/api/auth/mfa/enroll/totp/init',
+    '/api/auth/mfa/enroll/totp/confirm',
+    '/api/auth/mfa/enroll/email/send',
+    '/api/auth/mfa/enroll/email/confirm',
     '/api/health',
     '/api/logs/client-action',
     '/api/logs/heartbeat'

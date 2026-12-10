@@ -16,6 +16,16 @@ services:
       - SESSION_SECRET=${SESSION_SECRET:-ani_enterprise_erp_secret_key}
       - COOKIE_SECURE=${COOKIE_SECURE:-false}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-}
+      - SMTP_HOST=${SMTP_HOST:-mail.anienterprises.com.bd}
+      - SMTP_PORT=${SMTP_PORT:-465}
+      - SMTP_SECURE=${SMTP_SECURE:-true}
+      - SMTP_TLS_SERVERNAME=${SMTP_TLS_SERVERNAME:-anienterprises.com.bd}
+      - SMTP_USER=${SMTP_USER:-noreply@anienterprises.com.bd}
+      - SMTP_PASS=${SMTP_PASS:-}
+      - SMTP_FROM=${SMTP_FROM:-ANI Enterprise ERP <noreply@anienterprises.com.bd>}
+      - MFA_ISSUER=${MFA_ISSUER:-ANI Enterprise ERP}
+      - DEFAULT_ADMIN_EMAIL=${DEFAULT_ADMIN_EMAIL:-it@anienterprises.com.bd}
+      - DEFAULT_ADMIN_PHONE=${DEFAULT_ADMIN_PHONE:-+8801334768688}
     depends_on:
       - mongo
     volumes:

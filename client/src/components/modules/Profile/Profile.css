@@ -901,6 +901,275 @@
     }
 }
 
+/* ─── Profile Security Tab: MFA & Password Policy ────────────────────── */
+
+.profile-mfa-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+}
+
+.profile-mfa-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.profile-mfa-title {
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.profile-mfa-subtitle {
+    font-size: 0.68rem;
+    color: #94a3b8;
+}
+
+.profile-mfa-badge {
+    font-size: 0.65rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 0.2rem 0.55rem;
+    border-radius: 999px;
+}
+
+.profile-mfa-badge--on {
+    background: rgba(16, 185, 129, 0.2);
+    color: #6ee7b7;
+    border: 1px solid rgba(16, 185, 129, 0.4);
+}
+
+.profile-mfa-badge--warn {
+    background: rgba(245, 158, 11, 0.2);
+    color: #fcd34d;
+    border: 1px solid rgba(245, 158, 11, 0.4);
+}
+
+.profile-mfa-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+    padding: 0.6rem 0.75rem;
+}
+
+.profile-mfa-row-info {
+    min-width: 0;
+    flex: 1;
+}
+
+.profile-mfa-row-title {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #ffffff;
+}
+
+.profile-mfa-tag {
+    font-size: 0.6rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: #6ee7b7;
+    background: rgba(16, 185, 129, 0.18);
+    padding: 0.1rem 0.4rem;
+    border-radius: 6px;
+}
+
+.profile-mfa-row-desc {
+    font-size: 0.68rem;
+    color: #94a3b8;
+    margin-top: 0.15rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.profile-mfa-row-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-shrink: 0;
+}
+
+.profile-mfa-btn {
+    padding: 0.35rem 0.65rem;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #e2e8f0;
+    font-size: 0.7rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+
+.profile-mfa-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.18);
+}
+
+.profile-mfa-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.profile-mfa-btn--primary {
+    background: #ffffff;
+    color: #0f172a;
+    border-color: #ffffff;
+}
+
+.profile-mfa-btn--primary:hover:not(:disabled) {
+    background: #e2e8f0;
+}
+
+.profile-mfa-btn--danger {
+    color: #fca5a5;
+    border-color: rgba(239, 68, 68, 0.35);
+    background: rgba(239, 68, 68, 0.12);
+}
+
+.profile-mfa-btn--danger:hover:not(:disabled) {
+    background: rgba(239, 68, 68, 0.25);
+}
+
+.profile-mfa-lock-hint {
+    font-size: 0.65rem;
+    color: #94a3b8;
+    font-weight: 600;
+}
+
+.profile-mfa-setup-box {
+    background: rgba(15, 23, 42, 0.65);
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    border-radius: 12px;
+    padding: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+}
+
+.profile-mfa-qr-wrap {
+    display: flex;
+    justify-content: center;
+}
+
+.profile-mfa-qr-img {
+    width: 156px;
+    height: 156px;
+    border-radius: 10px;
+    background: #ffffff;
+    padding: 6px;
+}
+
+.profile-mfa-help {
+    font-size: 0.72rem;
+    color: #cbd5e1;
+    line-height: 1.4;
+}
+
+.profile-mfa-secret-row {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 8px;
+    padding: 0.35rem 0.5rem;
+}
+
+.profile-mfa-secret-row code {
+    flex: 1;
+    font-size: 0.68rem;
+    color: #f8fafc;
+    word-break: break-all;
+}
+
+.profile-mfa-deeplink {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: #93c5fd;
+    text-align: center;
+    text-decoration: none;
+}
+
+.profile-mfa-deeplink:hover {
+    text-decoration: underline;
+}
+
+.profile-mfa-otp-input {
+    text-align: center;
+    letter-spacing: 0.35em;
+    font-family: 'SFMono-Regular', Consolas, monospace;
+    font-weight: 700;
+    font-size: 1rem !important;
+    padding-left: 0.75rem !important;
+}
+
+.profile-mfa-inline-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.45rem;
+}
+
+.profile-mfa-pref-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.2rem 0.1rem;
+}
+
+.profile-mfa-pref-pills {
+    display: flex;
+    gap: 0.35rem;
+}
+
+.profile-mfa-codes-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.4rem;
+}
+
+.profile-mfa-code-item {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 7px;
+    padding: 0.35rem;
+    text-align: center;
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: #ffffff;
+    letter-spacing: 0.05em;
+}
+
+.profile-security-divider {
+    height: 1px;
+    background: rgba(255, 255, 255, 0.12);
+    margin: 0.25rem 0;
+}
+
+.profile-pwd-rules {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    margin-top: 0.3rem;
+    font-size: 0.7rem;
+    color: #94a3b8;
+}
+
+.profile-pwd-rules span.ok {
+    color: #6ee7b7;
+    font-weight: 600;
+}
+
 /* ── Notification deep-link row highlight ─────────────────── */
 @keyframes notif-cell-glow {
     0% {

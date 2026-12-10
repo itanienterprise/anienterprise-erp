@@ -5,6 +5,7 @@ import { API_BASE_URL } from '../../../utils/helpers';
 import axios from '../../../utils/api';
 import { MODULES_LIST, getDefaultPermissionsForRole } from '../../../utils/permissionHelper';
 import { safeStorage, sanitizeUserForStorage } from '../../../utils/storageHelper';
+import { checkPasswordPolicy } from '../../../utils/passwordPolicy';
 
 const SystemAccess = ({ currentUser, setCurrentUser }) => {
     const [employees, setEmployees] = useState([]);
@@ -43,6 +44,8 @@ const SystemAccess = ({ currentUser, setCurrentUser }) => {
     const [isChangingPassword, setIsChangingPassword] = useState(false);
     const [passwordAlert, setPasswordAlert] = useState(null); // { type: 'success' | 'error', text: '', newPass?: string }
     const [copiedPassword, setCopiedPassword] = useState(false);
+    const [isResettingMfa, setIsResettingMfa] = useState(false);
+    const [mfaResetAlert, setMfaResetAlert] = useState(null); // { type: 'success' | 'error', text: '' }
 
     // Custom confirm modal state
     const [confirmModal, setConfirmModal] = useState(null); // { title: '', message: '', onConfirm: () => {}, type: 'danger' | 'warning' | 'info' }
@@ -137,6 +140,7 @@ const SystemAccess = ({ currentUser, setCurrentUser }) => {
         setShowSuggestions(false);
         setAlertMsg(null);
         setPasswordAlert(null);
+        setMfaResetAlert(null);
         setCustomPassword('');
     };
 
@@ -145,6 +149,7 @@ const SystemAccess = ({ currentUser, setCurrentUser }) => {
         setSearchQuery('');
         setAlertMsg(null);
         setPasswordAlert(null);
+        setMfaResetAlert(null);
         setCustomPassword('');
         setPermissions({});
     };
@@ -294,11 +299,50 @@ const SystemAccess = ({ currentUser, setCurrentUser }) => {
         });
     };
 
+    const handleResetEmployeeMfa = () => {
+        if (!selectedEmployee) return;
+        setMfaResetAlert(null);
+
+        setConfirmModal({
+            title: 'Reset User MFA?',
+            message: `Reset Two-Factor Authentication for ${selectedEmployee.name} (${selectedEmployee.employeeId})? Their active sessions will be signed out and they will be required to set up Google Authenticator or Email OTP again on next login.`,
+            type: 'danger',
+            onConfirm: async () => {
+                setIsResettingMfa(true);
+                try {
+                    const response = await axios.post(`${API_BASE_URL}/api/employees/${selectedEmployee._id}/reset-mfa`);
+                    if (response.data?.success) {
+                        setMfaResetAlert({
+                            type: 'success',
+                            text: response.data.message || 'MFA reset successfully.'
+                        });
+                        const clearedMfa = {
+                            enabled: false,
+                            methods: { totp: false, email: false },
+                            preferredMethod: 'totp'
+                        };
+                        setSelectedEmployee(prev => prev ? { ...prev, mfaStatus: clearedMfa } : prev);
+                        setEmployees(prev => prev.map(e => e._id === selectedEmployee._id ? { ...e, mfaStatus: clearedMfa } : e));
+                    }
+                } catch (error) {
+                    console.error('Error resetting MFA:', error);
+                    setMfaResetAlert({
+                        type: 'error',
+                        text: error.response?.data?.message || 'Failed to reset MFA.'
+                    });
+                } finally {
+                    setIsResettingMfa(false);
+                }
+            }
+        });
+    };
+
     const handleChangePasswordCustom = async (e) => {
         e.preventDefault();
         if (!selectedEmployee) return;
-        if (customPassword.trim().length < 4) {
-            setPasswordAlert({ type: 'error', text: 'Password must be at least 4 characters long.' });
+        const policyCheck = checkPasswordPolicy(customPassword);
+        if (!policyCheck.valid) {
+            setPasswordAlert({ type: 'error', text: policyCheck.message });
             return;
         }
 
@@ -602,13 +646,13 @@ const SystemAccess = ({ currentUser, setCurrentUser }) => {
                                     <form onSubmit={handleChangePasswordCustom} className="space-y-3">
                                         <h4 className="text-sm font-semibold text-gray-700 font-sans">Option 2: Set Custom Password</h4>
                                         <p className="text-xs text-gray-400 leading-relaxed font-sans">
-                                            Manually specify a password for the employee (minimum 4 characters).
+                                            Minimum 8 characters, at least 1 uppercase letter, and 1 special character.
                                         </p>
                                         <div className="space-y-3">
                                             <div className="relative">
                                                 <input
                                                     type={showPassword ? "text" : "password"}
-                                                    placeholder="Enter custom password"
+                                                    placeholder="Min 8 chars, 1 uppercase, 1 special"
                                                     value={customPassword}
                                                     onChange={(e) => setCustomPassword(e.target.value)}
                                                     disabled={isChangingPassword}
@@ -622,6 +666,22 @@ const SystemAccess = ({ currentUser, setCurrentUser }) => {
                                                     <EyeIcon className="w-4 h-4" />
                                                 </button>
                                             </div>
+                                            {customPassword && (() => {
+                                                const check = checkPasswordPolicy(customPassword);
+                                                return (
+                                                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-sans">
+                                                        <span className={check.checks.minLength ? 'text-emerald-600 font-semibold' : 'text-gray-400'}>
+                                                            {check.checks.minLength ? '✓' : '○'} 8+ chars
+                                                        </span>
+                                                        <span className={check.checks.uppercase ? 'text-emerald-600 font-semibold' : 'text-gray-400'}>
+                                                            {check.checks.uppercase ? '✓' : '○'} 1 uppercase
+                                                        </span>
+                                                        <span className={check.checks.specialChar ? 'text-emerald-600 font-semibold' : 'text-gray-400'}>
+                                                            {check.checks.specialChar ? '✓' : '○'} 1 special char
+                                                        </span>
+                                                    </div>
+                                                );
+                                            })()}
                                             <button
                                                 type="submit"
                                                 disabled={isChangingPassword || !customPassword}
@@ -631,6 +691,54 @@ const SystemAccess = ({ currentUser, setCurrentUser }) => {
                                             </button>
                                         </div>
                                     </form>
+
+                                    <div className="border-t border-gray-100 pt-3"></div>
+
+                                    {/* Two-Factor Authentication (MFA) Admin Controls */}
+                                    <div className="space-y-3">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <h4 className="text-sm font-semibold text-gray-700 font-sans">Two-Factor Authentication (MFA)</h4>
+                                            {(() => {
+                                                const mfa = selectedEmployee?.mfaStatus;
+                                                const hasTotp = Boolean(mfa?.methods?.totp);
+                                                const hasEmail = Boolean(mfa?.methods?.email);
+                                                if (mfa?.enabled && (hasTotp || hasEmail)) {
+                                                    const label = hasTotp && hasEmail
+                                                        ? 'Authenticator + Email'
+                                                        : hasTotp
+                                                            ? 'Google Authenticator'
+                                                            : 'Email OTP';
+                                                    return (
+                                                        <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                                            {label}
+                                                        </span>
+                                                    );
+                                                }
+                                                return (
+                                                    <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
+                                                        Pending First Login Setup
+                                                    </span>
+                                                );
+                                            })()}
+                                        </div>
+                                        <p className="text-xs text-gray-400 leading-relaxed font-sans">
+                                            MFA is mandatory for all users. If this employee lost their phone or email access, reset their MFA so they can re-enroll on next login.
+                                        </p>
+                                        {mfaResetAlert && (
+                                            <div className={`p-3 rounded-xl text-xs font-sans ${mfaResetAlert.type === 'success' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}`}>
+                                                {mfaResetAlert.text}
+                                            </div>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={handleResetEmployeeMfa}
+                                            disabled={isResettingMfa || !selectedEmployee?.mfaStatus?.enabled}
+                                            className="w-full justify-center px-5 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl font-semibold text-xs tracking-wide uppercase transition-all flex items-center space-x-2 disabled:opacity-50 disabled:cursor-not-allowed font-sans cursor-pointer"
+                                        >
+                                            <ShieldIcon className="w-4 h-4" />
+                                            <span>{isResettingMfa ? 'Resetting MFA...' : 'Reset User MFA'}</span>
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                         </div>

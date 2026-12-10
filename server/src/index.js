@@ -325,6 +325,16 @@ const verifyPassword = async (plainPassword, storedPasswordHash, userDoc = null)
 };
 
 // Rate Limiters
+const authIpBurstLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 80, // IP-wide auth burst ceiling regardless of username or mfaToken (supports office NAT while blocking single-IP DDoS)
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: false,
+  keyGenerator: (req) => getClientIp(req) || 'unknown',
+  message: { message: 'Too many authentication requests from this network. Please wait a few minutes and try again.' }
+});
+
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: 30, // max 30 attempts per username/IP
@@ -332,11 +342,26 @@ const loginLimiter = rateLimit({
   legacyHeaders: false,
   validate: false,
   keyGenerator: (req) => {
-    const user = (req.body?.username || req.body?.d?.username || '').toLowerCase().trim();
-    const cleanIp = (req.ip || req.connection?.remoteAddress || 'unknown').replace(/^::ffff:/, '');
+    const rawUser = req.body?.username ?? req.body?.d?.username;
+    const user = typeof rawUser === 'string' ? rawUser.toLowerCase().trim() : '';
+    const cleanIp = getClientIp(req) || 'unknown';
     return `${cleanIp}_${user}`;
   },
   message: { message: 'Too many login attempts from this account. Please try again after 15 minutes.' }
+});
+
+const mfaLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 30, // max 30 MFA challenge/verify requests per IP + challenge
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: false,
+  keyGenerator: (req) => {
+    const cleanIp = getClientIp(req) || 'unknown';
+    const tokenPrefix = String(req.body?.mfaToken || req.body?.d?.mfaToken || '').slice(0, 12);
+    return `${cleanIp}_mfa_${tokenPrefix}`;
+  },
+  message: { message: 'Too many verification attempts. Please wait a few minutes and try again.' }
 });
 
 const generalLimiter = rateLimit({
@@ -350,7 +375,7 @@ const generalLimiter = rateLimit({
     if (isPrivateIP(ip)) return true;
     if (req.session && req.session.user) return true;
     const path = req.originalUrl || req.url || '';
-    if (path.includes('/api/auth/login')) return true;
+    if (path.includes('/api/auth/login') || path.includes('/api/auth/mfa/')) return true;
     return false;
   },
   message: { message: 'Too many requests from this IP. Please try again later.' }
@@ -524,7 +549,26 @@ const DealReceive = require('./models/DealReceive');
 const Return = require('./models/Return');
 const Token = require('./models/Token');
 const User = require('./models/User');
+const MfaChallenge = require('./models/MfaChallenge');
 const Employee = require('./models/Employee');
+const { validatePasswordPolicy, generateStrongPassword } = require('./utils/passwordPolicy');
+const { isSmtpConfigured, sendMfaOtpEmail } = require('./services/emailService');
+const { acquireOtpSendSlot, checkMfaVerifyLockout } = require('./services/otpGuardService');
+const {
+  EMAIL_OTP_TTL_MS,
+  EMAIL_RESEND_COOLDOWN_MS,
+  CHALLENGE_VERIFY_TTL_MS,
+  CHALLENGE_ENROLL_TTL_MS,
+  MAX_CHALLENGE_ATTEMPTS,
+  hashSecretValue,
+  generateMfaToken,
+  generateNumericOtp,
+  normalizeEmail,
+  isValidEmail,
+  maskEmail,
+  getSafeMfaStatus
+} = require('./services/mfaService');
+const { PRE_AUTH_MFA_PATHS, registerMfaRoutes } = require('./routes/mfaRoutes');
 const Notification = require('./models/Notification');
 const Bank = require('./models/Bank');
 const Deposit = require('./models/Deposit');
@@ -619,21 +663,43 @@ const {
   resolvePayloadObject
 } = require('./services/activityLogger');
 
-// Auto-seed admin user if no users exist
+// Auto-seed admin user if no users exist, and ensure default admin contact details are populated
 const seedAdminUser = async () => {
   try {
+    const defaultUsername = process.env.DEFAULT_ADMIN_USERNAME || 'admin';
+    const defaultPassword = process.env.DEFAULT_ADMIN_PASSWORD || 'Admin@1234';
+    const defaultAdminEmail = process.env.DEFAULT_ADMIN_EMAIL || 'it@anienterprises.com.bd';
+    const defaultAdminPhone = process.env.DEFAULT_ADMIN_PHONE || '+8801334768688';
+
     const userCount = await User.countDocuments();
     if (userCount === 0) {
-      const defaultUsername = process.env.DEFAULT_ADMIN_USERNAME || 'admin';
-      const defaultPassword = process.env.DEFAULT_ADMIN_PASSWORD || 'admin123';
       const hashedPassword = await hashPassword(defaultPassword);
       const adminUser = new User({
         username: defaultUsername,
         password: hashedPassword,
-        role: 'admin'
+        role: 'admin',
+        email: defaultAdminEmail,
+        phone: defaultAdminPhone
       });
       await adminUser.save();
       console.log(`Default admin user (${defaultUsername}) created successfully.`);
+    } else {
+      const adminUser = await User.findOne({ username: defaultUsername });
+      if (adminUser) {
+        let updated = false;
+        if (!adminUser.email) {
+          adminUser.email = defaultAdminEmail;
+          updated = true;
+        }
+        if (!adminUser.phone || adminUser.phone.includes('X')) {
+          adminUser.phone = defaultAdminPhone;
+          updated = true;
+        }
+        if (updated) {
+          await adminUser.save();
+          console.log(`Default admin contact info populated (${adminUser.email}, ${adminUser.phone}).`);
+        }
+      }
     }
   } catch (error) {
     console.error('Error seeding admin user:', error);
@@ -1131,9 +1197,13 @@ app.post('/v', (req, res, next) => {
     apiRouter(req, res, next);
   };
 
-  // If this gateway call is attempting to login, apply loginLimiter to stop brute force
-  if (typeof p === 'string' && (p === '/api/auth/login' || p.startsWith('/api/auth/login'))) {
-    return loginLimiter(req, res, executeDispatch);
+  // If this gateway call is attempting to login or verify MFA, apply strict rate limiters
+  const cleanGatewayPath = typeof p === 'string' ? p.split('?')[0].replace(/\/+$/, '') : '';
+  if (cleanGatewayPath === '/api/auth/login') {
+    return authIpBurstLimiter(req, res, () => loginLimiter(req, res, executeDispatch));
+  }
+  if (PRE_AUTH_MFA_PATHS.includes(cleanGatewayPath) || cleanGatewayPath === '/api/auth/mfa/email/send-setup-code') {
+    return authIpBurstLimiter(req, res, () => mfaLimiter(req, res, executeDispatch));
   }
 
   executeDispatch();
@@ -1157,6 +1227,7 @@ const requireAuth = (req, res, next) => {
     '/api/auth/login',
     '/api/auth/check',
     '/api/auth/logout',
+    ...PRE_AUTH_MFA_PATHS,
     '/api/health',
     '/api/logs/client-action',
     '/api/logs/heartbeat',
@@ -1176,9 +1247,16 @@ const requireAuth = (req, res, next) => {
     return next();
   }
 
-  // Reject unauthenticated requests
-  if (!req.session || !req.session.user) {
-    return res.status(401).json({ message: 'Unauthorized: Please log in to continue.' });
+  // Reject unauthenticated or legacy pre-MFA sessions
+  if (!req.session || !req.session.user || !req.session.mfaVerifiedAt) {
+    if (req.session && req.session.user && !req.session.mfaVerifiedAt) {
+      req.session.destroy(() => { });
+      res.clearCookie('erp_session', { path: '/' });
+    }
+    return res.status(401).json({
+      message: 'Unauthorized: Two-factor login required. Please log in to continue.',
+      code: 'MFA_REQUIRED'
+    });
   }
 
   next();
@@ -7870,14 +7948,8 @@ apiRouter.get('/api/tr-setups', async (req, res) => {
 
 
 // Function to generate random password
-const generatePassword = (length = 8) => {
-  const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-  let retVal = "";
-  for (let i = 0, n = charset.length; i < n; ++i) {
-    retVal += charset.charAt(Math.floor(Math.random() * n));
-    if (retVal.length === length) break;
-  }
-  return retVal;
+const generatePassword = (length = 10) => {
+  return generateStrongPassword(length);
 };
 
 // Employee APIs
@@ -7928,7 +8000,10 @@ apiRouter.post('/api/employees', verifyPermission('employees', 'add'), async (re
     const newUser = new User({
       username: newEmployeeId,
       password: hashedPassword,
-      role: empRole
+      role: empRole,
+      email: (employeeData.email || '').trim(),
+      phone: (employeeData.phone || '').trim(),
+      name: (employeeData.name || '').trim() || null
     });
     await newUser.save();
 
@@ -8015,6 +8090,9 @@ apiRouter.put('/api/employees/:id', verifyPermission('employees', 'edit'), async
     if (user) {
       user.username = newId;
       if (resolvedRole) user.role = resolvedRole.toLowerCase();
+      if (employeeData.email !== undefined) user.email = (employeeData.email || '').trim();
+      if (employeeData.phone !== undefined) user.phone = (employeeData.phone || '').trim();
+      if (employeeData.name !== undefined) user.name = (employeeData.name || '').trim() || null;
       await user.save();
     }
 
@@ -8086,8 +8164,9 @@ apiRouter.post('/api/employees/:id/change-password', async (req, res) => {
     if (!user) return res.status(404).json({ message: 'User account not found' });
 
     const { newPassword } = req.body;
-    if (!newPassword || newPassword.trim().length < 4) {
-      return res.status(400).json({ message: 'Password must be at least 4 characters long' });
+    const policyCheck = validatePasswordPolicy(newPassword);
+    if (!policyCheck.valid) {
+      return res.status(400).json({ message: policyCheck.message });
     }
 
     const hashedPassword = await hashPassword(newPassword);
@@ -8144,17 +8223,25 @@ apiRouter.get('/api/employees', async (req, res) => {
       return res.json(lightList);
     }
 
-    // Fetch user profile photos and avatar photos to attach
-    const usersWithPhotos = await User.find(
-      { $or: [{ profilePhoto: { $exists: true, $ne: null } }, { avatarPhoto: { $exists: true, $ne: null } }] },
-      'username profilePhoto avatarPhoto'
-    );
+    // Fetch user profile photos, avatar photos, email, and MFA summary to attach
+    const allUsers = await User.find({}, 'username email profilePhoto avatarPhoto mfa.enabled mfa.methods mfa.preferredMethod');
     const userPhotoMap = {};
     const userAvatarMap = {};
-    usersWithPhotos.forEach(u => {
+    const userEmailMap = {};
+    const userMfaMap = {};
+    allUsers.forEach(u => {
       if (u.username) {
         if (u.profilePhoto) userPhotoMap[u.username] = u.profilePhoto;
         if (u.avatarPhoto) userAvatarMap[u.username] = u.avatarPhoto;
+        if (u.email) userEmailMap[u.username] = u.email;
+        userMfaMap[u.username] = {
+          enabled: Boolean(u.mfa?.enabled),
+          methods: {
+            totp: Boolean(u.mfa?.methods?.totp),
+            email: Boolean(u.mfa?.methods?.email)
+          },
+          preferredMethod: u.mfa?.preferredMethod || 'totp'
+        };
       }
     });
 
@@ -8169,6 +8256,12 @@ apiRouter.get('/api/employees', async (req, res) => {
       }
       const rawFullPhoto = (d && d.employeeId && userPhotoMap[d.employeeId]) || d?.profilePhoto || null;
       const avatarPhoto = (d && d.employeeId && userAvatarMap[d.employeeId]) || d?.avatarPhoto || null;
+      const resolvedEmail = (d?.email && String(d.email).trim()) || (d && d.employeeId && userEmailMap[d.employeeId]) || '';
+      const mfaStatus = (d && d.employeeId && userMfaMap[d.employeeId]) || {
+        enabled: false,
+        methods: { totp: false, email: false },
+        preferredMethod: 'totp'
+      };
 
       // profilePhoto holds the full-resolution uncropped portrait; avatarPhoto holds the circular avatar
       const profilePhoto = rawFullPhoto;
@@ -8185,12 +8278,13 @@ apiRouter.get('/api/employees', async (req, res) => {
           role: d?.role || '',
           designation: d?.designation || '',
           department: d?.department || '',
+          email: resolvedEmail,
           profilePhoto,
           avatarPhoto
         };
       }
 
-      return { ...d, _id: r._id, createdAt: r.createdAt, profilePhoto, avatarPhoto };
+      return { ...d, email: resolvedEmail, _id: r._id, createdAt: r.createdAt, profilePhoto, avatarPhoto, mfaStatus };
     }));
     res.json(decrypted);
   } catch (err) {
@@ -8255,13 +8349,199 @@ apiRouter.post('/api/employees/:id/photo', verifyPermission('employees', 'edit')
   }
 });
 
-// Authentication APIs
-apiRouter.post('/api/auth/login', loginLimiter, async (req, res) => {
+// Helper: Resolve best email for a user (checks User.email first, falls back to decrypted Employee record)
+const resolveUserEmail = async (user) => {
+  if (!user) return '';
+  const direct = normalizeEmail(user.email || '');
+  if (isValidEmail(direct)) return direct;
+  if (user.username === 'admin') return '';
+
   try {
-    const { username, password, rememberMe } = req.body;
+    const employees = await Employee.find();
+    for (const emp of employees) {
+      let d = decryptData(emp.data);
+      if (d && d.data && typeof d.data === 'string' && !d.employeeId) {
+        try { d = decryptData(d.data); } catch (_) { }
+      }
+      if (d && d.employeeId === user.username) {
+        const empEmail = normalizeEmail(d.email || '');
+        if (isValidEmail(empEmail)) {
+          // Backfill User.email silently for faster subsequent lookups
+          await User.updateOne({ _id: user._id }, { $set: { email: empEmail } }).catch(() => { });
+          return empEmail;
+        }
+        break;
+      }
+    }
+  } catch (e) {
+    console.error('Error resolving employee email:', e);
+  }
+  return '';
+};
+
+// Helper: Sync newly verified email back to encrypted Employee record
+const syncUserEmailToEmployee = async (username, email) => {
+  if (!username || username === 'admin' || !isValidEmail(email)) return;
+  try {
+    const employees = await Employee.find();
+    for (const emp of employees) {
+      let d = decryptData(emp.data);
+      if (d && d.data && typeof d.data === 'string' && !d.employeeId) {
+        try { d = decryptData(d.data); } catch (_) { }
+      }
+      if (d && d.employeeId === username) {
+        d.email = normalizeEmail(email);
+        emp.data = encryptData(d);
+        await emp.save();
+        break;
+      }
+    }
+  } catch (e) {
+    console.error('Error syncing email to employee record:', e);
+  }
+};
+
+// Helper: Build full user login profile & verify account is active and permitted to log in
+const buildUserLoginContext = async (user) => {
+  const username = user.username;
+  let displayName = username === 'admin' ? 'Administrator' : username;
+  let permissions = null;
+  let userDesignation = '';
+  let userDepartment = '';
+  let userEmployeeId = username === 'admin' ? 'ADMIN-001' : username;
+  let userEmail = normalizeEmail(user.email || '');
+
+  if (username === 'admin') {
+    userDesignation = user.designation || 'System Administrator';
+    userDepartment = user.department || 'Management';
+    if (user.name) displayName = user.name;
+  } else {
+    const employees = await Employee.find();
+    let isInactive = false;
+    for (const emp of employees) {
+      try {
+        let decrypted = decryptData(emp.data);
+        if (decrypted && decrypted.data && typeof decrypted.data === 'string' && !decrypted.employeeId) {
+          try { decrypted = decryptData(decrypted.data); } catch (e) { }
+        }
+        if (decrypted && decrypted.employeeId === username) {
+          displayName = decrypted.name || displayName;
+          permissions = decrypted.permissions || null;
+          userDesignation = decrypted.designation || '';
+          userDepartment = decrypted.department || '';
+          userEmployeeId = decrypted.employeeId || username;
+          if (!isValidEmail(userEmail) && isValidEmail(decrypted.email)) {
+            userEmail = normalizeEmail(decrypted.email);
+          }
+          if (decrypted.status === 'Inactive') {
+            isInactive = true;
+          }
+          break;
+        }
+      } catch (e) {
+        console.error('Error decrypting employee data during login:', e);
+      }
+    }
+    if (isInactive) {
+      return {
+        blocked: true,
+        status: 403,
+        message: 'Your account is deactivated. Please contact your system administrator.'
+      };
+    }
+  }
+
+  const displayRole = await resolveRoleToDisplay(user.role);
+  if ((displayRole || '').toLowerCase() === 'general staff') {
+    return {
+      blocked: true,
+      status: 403,
+      message: 'Access denied. General staff are not allowed to log in to this system.'
+    };
+  }
+
+  const resolvedPerms = username === 'admin' ? null : await resolveUserPermissions(user.role, permissions);
+
+  return {
+    blocked: false,
+    email: userEmail,
+    userData: {
+      id: user._id,
+      username: user.username,
+      employeeId: userEmployeeId,
+      role: displayRole,
+      name: displayName,
+      email: userEmail,
+      designation: userDesignation,
+      department: userDepartment,
+      permissions: resolvedPerms,
+      avatarPhoto: user.avatarPhoto || null
+    }
+  };
+};
+
+// Helper: Regenerate session and issue anti-hijacking bindings AFTER MFA succeeds
+const finalizeAuthenticatedSession = async (req, user, userData, rememberMe) => {
+  await new Promise((resolve, reject) => {
+    req.session.regenerate((err) => {
+      if (err) return reject(err);
+      resolve();
+    });
+  });
+
+  const clientIp = getClientIp(req);
+  const userAgent = req.headers['user-agent'] || 'unknown';
+  const sessionToken = generateSessionToken();
+
+  req.session.user = userData;
+  req.session.clientIp = clientIp;
+  req.session.ipSubnet = getIpSubnet(clientIp);
+  req.session.userAgent = userAgent;
+  req.session.sessionToken = sessionToken;
+  req.session.fingerprint = generateSessionFingerprint(req);
+  req.session.createdAt = Date.now();
+  req.session.lastActivity = Date.now();
+  req.session.mfaVerifiedAt = Date.now();
+
+  const isRemember = rememberMe === true || rememberMe === 'true';
+  req.session.rememberMe = isRemember;
+
+  if (isRemember) {
+    req.session.cookie.maxAge = 30 * 24 * 60 * 60 * 1000; // 30 days persistent cookie
+  } else {
+    req.session.cookie.expires = false;
+    req.session.cookie.maxAge = null; // Session-only cookie
+  }
+
+  await new Promise((resolve, reject) => {
+    req.session.save((err) => {
+      if (err) return reject(err);
+      resolve();
+    });
+  });
+
+  tokenToSessionIdCache.set(sessionToken, req.sessionID);
+
+  return {
+    success: true,
+    user: userData,
+    rememberMe: isRemember,
+    sessionToken,
+    sessionId: req.sessionID
+  };
+};
+
+// Authentication APIs (Mandatory 2-Step MFA for All Users)
+apiRouter.post('/api/auth/login', authIpBurstLimiter, loginLimiter, async (req, res) => {
+  try {
+    const { username, password, rememberMe } = req.body || {};
+    if (typeof username !== 'string' || typeof password !== 'string' || !username.trim() || !password) {
+      return res.status(400).json({ message: 'Invalid username or password' });
+    }
+    const cleanUsername = username.trim();
 
     // Find user
-    const user = await User.findOne({ username });
+    const user = await User.findOne({ username: cleanUsername });
     if (!user) {
       return res.status(401).json({ message: 'Invalid username or password' });
     }
@@ -8272,103 +8552,161 @@ apiRouter.post('/api/auth/login', loginLimiter, async (req, res) => {
       return res.status(401).json({ message: 'Invalid username or password' });
     }
 
-    // For a production app, we would generate a JWT token here
-    // Find employee name if exists
-    let displayName = username === 'admin' ? 'Administrator' : username;
-    let permissions = null;
-    let userDesignation = '';
-    let userDepartment = '';
-    let userEmployeeId = username === 'admin' ? 'ADMIN-001' : username;
-
-    if (username === 'admin') {
-      userDesignation = user.designation || 'System Administrator';
-      userDepartment = user.department || 'Management';
-      if (user.name) displayName = user.name;
-    } else {
-      const employees = await Employee.find();
-      let isInactive = false;
-      for (const emp of employees) {
-        try {
-          let decrypted = decryptData(emp.data);
-          // Auto-fallback for testing records that were double-encrypted by the bug
-          if (decrypted && decrypted.data && typeof decrypted.data === 'string' && !decrypted.employeeId) {
-            try { decrypted = decryptData(decrypted.data); } catch (e) { }
-          }
-          if (decrypted.employeeId === username) {
-            displayName = decrypted.name;
-            permissions = decrypted.permissions || null;
-            userDesignation = decrypted.designation || '';
-            userDepartment = decrypted.department || '';
-            userEmployeeId = decrypted.employeeId || username;
-            if (decrypted.status === 'Inactive') {
-              isInactive = true;
-            }
-            break;
-          }
-        } catch (e) {
-          console.error('Error decrypting employee data during login:', e);
-        }
-      }
-      if (isInactive) {
-        return res.status(403).json({ message: 'Your account is deactivated. Please contact your system administrator.' });
-      }
+    // Validate employee status & role before issuing MFA challenge
+    const loginCtx = await buildUserLoginContext(user);
+    if (loginCtx.blocked) {
+      return res.status(loginCtx.status || 403).json({ message: loginCtx.message });
     }
 
-    const displayRole = await resolveRoleToDisplay(user.role);
-    const resolvedPerms = username === 'admin' ? null : await resolveUserPermissions(user.role, permissions);
-
-    const userData = {
-      id: user._id,
-      username: user.username,
-      employeeId: userEmployeeId,
-      role: displayRole,
-      name: displayName,
-      designation: userDesignation,
-      department: userDepartment,
-      permissions: resolvedPerms,
-      avatarPhoto: user.avatarPhoto || null
-    };
-
-    // Regenerate session ID upon authentication to prevent Session Fixation attacks
-    await new Promise((resolve, reject) => {
-      req.session.regenerate((err) => {
-        if (err) return reject(err);
-        resolve();
+    // Check account-level MFA lockout (blocks challenge-cycling brute-force attacks)
+    const lockout = await checkMfaVerifyLockout(user.username);
+    if (lockout.locked) {
+      return res.status(429).json({
+        message: lockout.message,
+        code: 'MFA_ACCOUNT_LOCKED',
+        retryAfterSeconds: lockout.retryAfterSeconds
       });
-    });
+    }
 
+    const resolvedEmail = loginCtx.email || (await resolveUserEmail(user));
+    const mfaStatus = getSafeMfaStatus(user, resolvedEmail);
     const clientIp = getClientIp(req);
     const userAgent = req.headers['user-agent'] || 'unknown';
-    const sessionToken = generateSessionToken();
-
-    // Store user data and security bindings in session
-    req.session.user = userData;
-    req.session.clientIp = clientIp;
-    req.session.ipSubnet = getIpSubnet(clientIp);
-    req.session.userAgent = userAgent;
-    req.session.sessionToken = sessionToken;
-    req.session.fingerprint = generateSessionFingerprint(req);
-    req.session.createdAt = Date.now();
-    req.session.lastActivity = Date.now();
-
     const isRemember = rememberMe === true || rememberMe === 'true';
-    req.session.rememberMe = isRemember;
+    const { token: mfaToken, tokenHash } = generateMfaToken();
 
-    if (isRemember) {
-      req.session.cookie.maxAge = 30 * 24 * 60 * 60 * 1000; // 30 days persistent cookie
-    } else {
-      req.session.cookie.expires = false;
-      req.session.cookie.maxAge = null; // Session-only cookie (cleared when browser session ends)
+    // Case 1: User already enrolled in MFA -> issue verification challenge
+    if (mfaStatus.enabled) {
+      const challenge = new MfaChallenge({
+        tokenHash,
+        mode: 'verify',
+        userId: user._id,
+        username: user.username,
+        rememberMe: isRemember,
+        clientIp,
+        userAgent,
+        expiresAt: new Date(Date.now() + CHALLENGE_VERIFY_TTL_MS)
+      });
+
+      let emailSent = false;
+      let emailError = '';
+      let resendCooldownSeconds = 0;
+
+      // Automatically send Email OTP if Email is the user's preferred (or only) method
+      if (mfaStatus.preferredMethod === 'email') {
+        if (isValidEmail(resolvedEmail)) {
+          const slot = await acquireOtpSendSlot({
+            username: user.username,
+            email: resolvedEmail,
+            ip: clientIp
+          });
+
+          if (!slot.allowed) {
+            resendCooldownSeconds = slot.retryAfterSeconds;
+            // Atomically transfer any unexpired, unexhausted Email OTP (preserving attempts so login loops cannot reset attempts!)
+            const recentChallenge = await MfaChallenge.findOneAndDelete(
+              {
+                userId: user._id,
+                mode: 'verify',
+                emailOtpHash: { $ne: null },
+                emailOtpExpiresAt: { $gt: new Date() },
+                attempts: { $lt: MAX_CHALLENGE_ATTEMPTS }
+              },
+              { sort: { createdAt: -1 } }
+            );
+
+            if (recentChallenge) {
+              challenge.emailTarget = recentChallenge.emailTarget || resolvedEmail;
+              challenge.emailOtpHash = recentChallenge.emailOtpHash;
+              challenge.emailOtpExpiresAt = recentChallenge.emailOtpExpiresAt;
+              challenge.lastEmailSentAt = recentChallenge.lastEmailSentAt || new Date();
+              challenge.attempts = recentChallenge.attempts || 0;
+              challenge.resendCount = recentChallenge.resendCount || 1;
+            }
+
+            emailError = slot.code === 'OTP_COOLDOWN' && recentChallenge
+              ? `A verification code was recently sent to ${mfaStatus.maskedEmail}. Please enter that code or wait ${slot.retryAfterSeconds}s to resend.`
+              : slot.message;
+          } else {
+            try {
+              const otp = generateNumericOtp(6);
+              await sendMfaOtpEmail({
+                to: resolvedEmail,
+                name: loginCtx.userData.name || user.username,
+                otp,
+                ipAddress: clientIp,
+                userAgent,
+                purpose: 'login'
+              });
+              // Burn any older verify challenges for this user so only the latest OTP is valid
+              await MfaChallenge.deleteMany({ userId: user._id, mode: 'verify' }).catch(() => { });
+              challenge.emailTarget = resolvedEmail;
+              challenge.emailOtpHash = hashSecretValue(otp);
+              challenge.emailOtpExpiresAt = new Date(Date.now() + EMAIL_OTP_TTL_MS);
+              challenge.lastEmailSentAt = new Date();
+              challenge.resendCount = 1;
+              emailSent = true;
+              resendCooldownSeconds = slot.cooldownSeconds;
+            } catch (mailErr) {
+              await slot.releaseOnFailure();
+              console.error('[Login MFA] Failed to auto-send Email OTP:', mailErr.message);
+              emailError = mailErr.code === 'SMTP_NOT_CONFIGURED'
+                ? mailErr.message
+                : 'Could not send email verification code automatically. You can try resending, switch to Google Authenticator, or use a recovery code.';
+            }
+          }
+        } else {
+          emailError = 'No valid email address is configured for this account.';
+        }
+      }
+
+      await challenge.save();
+
+      return res.json({
+        success: true,
+        mfaRequired: true,
+        mfaMode: 'verify',
+        mfaToken,
+        preferredMethod: mfaStatus.preferredMethod,
+        availableMethods: mfaStatus.availableMethods,
+        maskedEmail: mfaStatus.maskedEmail,
+        emailSent,
+        emailError,
+        resendCooldownSeconds,
+        smtpConfigured: isSmtpConfigured(),
+        userPreview: {
+          username: user.username,
+          name: loginCtx.userData.name
+        }
+      });
     }
 
-    tokenToSessionIdCache.set(sessionToken, req.sessionID);
-
-    res.json({
-      success: true,
-      user: userData,
+    // Case 2: Mandatory first-login MFA enrollment for users who have not set up MFA yet
+    const challenge = new MfaChallenge({
+      tokenHash,
+      mode: 'enroll',
+      userId: user._id,
+      username: user.username,
       rememberMe: isRemember,
-      sessionToken: sessionToken,
-      sessionId: req.sessionID
+      clientIp,
+      userAgent,
+      expiresAt: new Date(Date.now() + CHALLENGE_ENROLL_TTL_MS)
+    });
+    await challenge.save();
+
+    return res.json({
+      success: true,
+      mfaRequired: true,
+      mfaMode: 'enroll',
+      mfaToken,
+      smtpConfigured: isSmtpConfigured(),
+      userPreview: {
+        username: user.username,
+        name: loginCtx.userData.name,
+        email: resolvedEmail,
+        maskedEmail: maskEmail(resolvedEmail),
+        hasEmail: isValidEmail(resolvedEmail)
+      }
     });
   } catch (err) {
     console.error('Login error:', err);
@@ -8379,9 +8717,30 @@ apiRouter.post('/api/auth/login', loginLimiter, async (req, res) => {
 // Check Session Status
 apiRouter.get('/api/auth/check', async (req, res) => {
   if (req.session.user) {
+    // Reject legacy pre-MFA sessions that never completed 2FA
+    if (!req.session.mfaVerifiedAt) {
+      req.session.destroy(() => { });
+      res.clearCookie('erp_session', { path: '/' });
+      return res.status(401).json({
+        authenticated: false,
+        message: 'Two-factor verification required. Please log in again.',
+        code: 'MFA_REQUIRED'
+      });
+    }
+
     try {
       const userRecord = await User.findOne({ username: req.session.user.username });
       if (userRecord) {
+        // If MFA was reset or disabled on this account, force re-authentication & mandatory MFA setup
+        if (!userRecord.mfa?.enabled) {
+          req.session.destroy(() => { });
+          res.clearCookie('erp_session', { path: '/' });
+          return res.status(401).json({
+            authenticated: false,
+            message: 'Two-factor authentication setup required. Please log in again.',
+            code: 'MFA_REQUIRED'
+          });
+        }
         req.session.user.avatarPhoto = userRecord.avatarPhoto || null;
         if ('profilePhoto' in req.session.user) {
           delete req.session.user.profilePhoto;
@@ -8498,7 +8857,9 @@ apiRouter.get('/api/profile', async (req, res) => {
         employeeId: 'ADMIN-001',
         joiningDate: '2024-01-01',
         profilePhoto: adminUserRecord?.profilePhoto || null,
-        avatarPhoto: adminUserRecord?.avatarPhoto || null
+        avatarPhoto: adminUserRecord?.avatarPhoto || null,
+        mfa: getSafeMfaStatus(adminUserRecord, adminUserRecord?.email || ''),
+        smtpConfigured: isSmtpConfigured()
       });
     }
 
@@ -8531,7 +8892,16 @@ apiRouter.get('/api/profile', async (req, res) => {
       decrypted.phone = '';
     }
 
-    res.json({ ...decrypted, role: displayRole, _id: matchedEmployee._id, createdAt: matchedEmployee.createdAt, profilePhoto, avatarPhoto });
+    res.json({
+      ...decrypted,
+      role: displayRole,
+      _id: matchedEmployee._id,
+      createdAt: matchedEmployee.createdAt,
+      profilePhoto,
+      avatarPhoto,
+      mfa: getSafeMfaStatus(userRecord, userRecord?.email || decrypted.email || ''),
+      smtpConfigured: isSmtpConfigured()
+    });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -8703,8 +9073,22 @@ apiRouter.post('/api/auth/logout', (req, res) => {
 
 apiRouter.post('/api/auth/change-password', async (req, res) => {
   try {
+    const sessionUser = req.session?.user;
+    if (!sessionUser) return res.status(401).json({ message: 'Unauthorized' });
+
     const { username, currentPassword, newPassword } = req.body;
-    const user = await User.findOne({ username });
+    const targetUsername = username || sessionUser.username;
+    const isAdmin = sessionUser.username === 'admin' || (sessionUser.role || '').toLowerCase() === 'admin';
+    if (!isAdmin && targetUsername !== sessionUser.username) {
+      return res.status(403).json({ message: 'Forbidden: You can only change your own password.' });
+    }
+
+    const policyCheck = validatePasswordPolicy(newPassword);
+    if (!policyCheck.valid) {
+      return res.status(400).json({ message: policyCheck.message });
+    }
+
+    const user = await User.findOne({ username: targetUsername });
     if (!user) return res.status(404).json({ message: 'User not found' });
 
     const isCurrentValid = await verifyPassword(currentPassword, user.password);
@@ -8720,7 +9104,7 @@ apiRouter.post('/api/auth/change-password', async (req, res) => {
       const currentSessionId = req.sessionID;
       await mongoose.connection.db.collection('sessions').deleteMany({
         _id: { $ne: currentSessionId },
-        session: { $regex: `"username":"${username}"` }
+        session: { $regex: `"username":"${targetUsername}"` }
       });
     } catch (e) {
       console.error('Error clearing other sessions on password change:', e);
@@ -8731,6 +9115,23 @@ apiRouter.post('/api/auth/change-password', async (req, res) => {
     console.error('Password change error:', err);
     res.status(500).json({ message: 'Server error during password change' });
   }
+});
+
+// Register MFA Login Verification, Mandatory Enrollment, Profile Management & Admin Reset Routes
+registerMfaRoutes(apiRouter, {
+  mongoose,
+  User,
+  Employee,
+  MfaChallenge,
+  mfaLimiter,
+  buildUserLoginContext,
+  finalizeAuthenticatedSession,
+  resolveUserEmail,
+  syncUserEmailToEmployee,
+  verifyPassword,
+  decryptData,
+  getClientIp,
+  logActivity
 });
 
 // Notification APIs

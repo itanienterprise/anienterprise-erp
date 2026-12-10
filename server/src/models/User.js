@@ -42,6 +42,69 @@ const userSchema = new mongoose.Schema({
     department: {
         type: String,
         default: null
+    },
+    mfa: {
+        enabled: {
+            type: Boolean,
+            default: false
+        },
+        methods: {
+            email: {
+                type: Boolean,
+                default: false
+            },
+            totp: {
+                type: Boolean,
+                default: false
+            }
+        },
+        preferredMethod: {
+            type: String,
+            enum: ['totp', 'email'],
+            default: 'totp'
+        },
+        totpSecretEncrypted: {
+            type: String,
+            default: null
+        },
+        totpTempSecretEncrypted: {
+            type: String,
+            default: null
+        },
+        totpVerifiedAt: {
+            type: Date,
+            default: null
+        },
+        lastTotpStep: {
+            type: Number,
+            default: null
+        },
+        emailSetupTarget: {
+            type: String,
+            default: null
+        },
+        emailSetupOtpHash: {
+            type: String,
+            default: null
+        },
+        emailSetupOtpExpiresAt: {
+            type: Date,
+            default: null
+        },
+        emailSetupLastSentAt: {
+            type: Date,
+            default: null
+        },
+        recoveryCodes: [{
+            codeHash: {
+                type: String,
+                required: true
+            },
+            usedAt: {
+                type: Date,
+                default: null
+            }
+        }]
     }
 }, { timestamps: true });
 

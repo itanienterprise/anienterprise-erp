@@ -477,6 +477,7 @@ const EmployeeManagement = ({
                 e.designation?.toLowerCase().includes(query) ||
                 e.department?.toLowerCase().includes(query) ||
                 e.phone?.toLowerCase().includes(query) ||
+                e.email?.toLowerCase().includes(query) ||
                 e.role?.toLowerCase().includes(query)
             );
         }
@@ -882,6 +883,7 @@ const EmployeeManagement = ({
                                                 </div>
                                             </th>
                                             <th className="px-6 py-4 text-xs font-semibold text-gray-500 uppercase tracking-wider font-sans">Phone</th>
+                                            <th className="px-6 py-4 text-xs font-semibold text-gray-500 uppercase tracking-wider font-sans">Email</th>
                                             <th className="px-6 py-4 text-xs font-semibold text-gray-500 uppercase tracking-wider cursor-pointer hover:bg-gray-100 transition-colors font-sans text-right" onClick={() => requestSort('salary')}>
                                                 <div className="flex items-center justify-end space-x-1">
                                                     <span>Salary</span>
@@ -932,6 +934,7 @@ const EmployeeManagement = ({
                                                     </span>
                                                 </td>
                                                 <td className="px-6 py-4 text-sm text-gray-600 font-sans">{e.phone}</td>
+                                                <td className="px-6 py-4 text-sm text-gray-600 font-sans">{e.email || '-'}</td>
                                                 <td className="px-6 py-4 text-sm font-bold text-gray-900 font-sans text-right">{e.salary ? `${parseFloat(e.salary).toLocaleString('en-IN')} BDT` : '-'}</td>
                                                 <td className="px-6 py-4 text-sm text-gray-600">
                                                     <div className="flex items-center justify-center space-x-2">
