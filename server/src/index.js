@@ -8349,12 +8349,15 @@ apiRouter.post('/api/employees/:id/photo', verifyPermission('employees', 'edit')
   }
 });
 
-// Helper: Resolve best email for a user (checks User.email first, falls back to decrypted Employee record)
+// Helper: Resolve authoritative email for a user.
+// For employee accounts, Employee.data.email is the source of truth (syncing User.email if stale);
+// for the built-in admin account, User.email is used directly.
 const resolveUserEmail = async (user) => {
   if (!user) return '';
   const direct = normalizeEmail(user.email || '');
-  if (isValidEmail(direct)) return direct;
-  if (user.username === 'admin') return '';
+  if (user.username === 'admin') {
+    return isValidEmail(direct) ? direct : '';
+  }
 
   try {
     const employees = await Employee.find();
@@ -8366,8 +8369,9 @@ const resolveUserEmail = async (user) => {
       if (d && d.employeeId === user.username) {
         const empEmail = normalizeEmail(d.email || '');
         if (isValidEmail(empEmail)) {
-          // Backfill User.email silently for faster subsequent lookups
-          await User.updateOne({ _id: user._id }, { $set: { email: empEmail } }).catch(() => { });
+          if (empEmail !== direct) {
+            await User.updateOne({ _id: user._id }, { $set: { email: empEmail } }).catch(() => { });
+          }
           return empEmail;
         }
         break;
@@ -8376,7 +8380,7 @@ const resolveUserEmail = async (user) => {
   } catch (e) {
     console.error('Error resolving employee email:', e);
   }
-  return '';
+  return isValidEmail(direct) ? direct : '';
 };
 
 // Helper: Sync newly verified email back to encrypted Employee record
@@ -8430,8 +8434,11 @@ const buildUserLoginContext = async (user) => {
           userDesignation = decrypted.designation || '';
           userDepartment = decrypted.department || '';
           userEmployeeId = decrypted.employeeId || username;
-          if (!isValidEmail(userEmail) && isValidEmail(decrypted.email)) {
+          if (isValidEmail(decrypted.email)) {
             userEmail = normalizeEmail(decrypted.email);
+            if (normalizeEmail(user.email || '') !== userEmail) {
+              User.updateOne({ _id: user._id }, { $set: { email: userEmail } }).catch(() => { });
+            }
           }
           if (decrypted.status === 'Inactive') {
             isInactive = true;
@@ -8892,14 +8899,20 @@ apiRouter.get('/api/profile', async (req, res) => {
       decrypted.phone = '';
     }
 
+    const authoritativeEmail = (decrypted.email && String(decrypted.email).trim()) || userRecord?.email || '';
+    if (isValidEmail(authoritativeEmail) && userRecord && normalizeEmail(userRecord.email || '') !== normalizeEmail(authoritativeEmail)) {
+      await User.updateOne({ _id: userRecord._id }, { $set: { email: normalizeEmail(authoritativeEmail) } }).catch(() => { });
+    }
+
     res.json({
       ...decrypted,
+      email: authoritativeEmail,
       role: displayRole,
       _id: matchedEmployee._id,
       createdAt: matchedEmployee.createdAt,
       profilePhoto,
       avatarPhoto,
-      mfa: getSafeMfaStatus(userRecord, userRecord?.email || decrypted.email || ''),
+      mfa: getSafeMfaStatus(userRecord, authoritativeEmail),
       smtpConfigured: isSmtpConfigured()
     });
   } catch (err) {

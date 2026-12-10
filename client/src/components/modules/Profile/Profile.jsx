@@ -1110,7 +1110,7 @@ const Profile = ({ currentUser, onClose, onPhotoUpdate, onProfileUpdate }) => {
                                                 {mfaStatus?.methods?.email && <span className="profile-mfa-tag">Active</span>}
                                             </div>
                                             <div className="profile-mfa-row-desc">
-                                                {mfaStatus?.email || formData.email || 'Add an email in Info tab first'}
+                                                {formData.email || employeeData?.email || mfaStatus?.email || 'Add an email in Info tab first'}
                                             </div>
                                         </div>
                                         <div className="profile-mfa-row-actions">
@@ -1153,7 +1153,7 @@ const Profile = ({ currentUser, onClose, onPhotoUpdate, onProfileUpdate }) => {
                                     {emailSetupSent && (
                                         <form onSubmit={handleConfirmEmailSetup} className="profile-mfa-setup-box">
                                             <div className="profile-mfa-help">
-                                                Enter the 6-digit code emailed to <strong>{mfaStatus?.email || formData.email}</strong>:
+                                                Enter the 6-digit code emailed to <strong>{formData.email || employeeData?.email || mfaStatus?.email}</strong>:
                                             </div>
                                             <input
                                                 type="text"
