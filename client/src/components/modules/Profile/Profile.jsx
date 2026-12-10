@@ -63,15 +63,16 @@ const Profile = ({ currentUser, onClose, onPhotoUpdate, onProfileUpdate }) => {
     const dragStartRef = useRef(null);
     const pinchStartRef = useRef(null);
 
+    const currentUsername = currentUser?.username;
     useEffect(() => {
         let isMounted = true;
-        if (currentUser) {
+        if (currentUsername) {
             fetchEmployeeDetails(isMounted);
         } else {
             setIsLoading(false);
         }
         return () => { isMounted = false; };
-    }, [currentUser]);
+    }, [currentUsername]);
 
     useEffect(() => {
         if (emailResendCooldown <= 0) return;
@@ -158,11 +159,14 @@ const Profile = ({ currentUser, onClose, onPhotoUpdate, onProfileUpdate }) => {
                 }));
                 setFormData(prev => ({
                     ...prev,
-                    phone: updatedPhone
+                    name: updatedName,
+                    phone: updatedPhone,
+                    email: updatedEmail
                 }));
+                setMfaStatus(prev => prev ? { ...prev, email: updatedEmail } : prev);
 
                 try {
-                    const storedUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
+                    const storedUser = JSON.parse(sessionStorage.getItem('currentUser') || localStorage.getItem('currentUser') || '{}');
                     const updatedStoredUser = {
                         ...storedUser,
                         name: updatedName,
@@ -170,6 +174,7 @@ const Profile = ({ currentUser, onClose, onPhotoUpdate, onProfileUpdate }) => {
                         email: updatedEmail
                     };
                     const safeUser = sanitizeUserForStorage(updatedStoredUser);
+                    safeStorage.setItem(sessionStorage, 'currentUser', JSON.stringify(safeUser));
                     safeStorage.setItem(localStorage, 'currentUser', JSON.stringify(safeUser));
                     onProfileUpdate?.(safeUser);
                 } catch (e) { }
@@ -877,7 +882,7 @@ const Profile = ({ currentUser, onClose, onPhotoUpdate, onProfileUpdate }) => {
                                             type="text"
                                             className="profile-drawer-input"
                                             value={formData.name}
-                                            onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                                            onChange={(e) => setFormData(prev => ({ ...prev, name: e.target.value }))}
                                             placeholder="Administrator"
                                         />
                                     </div>
@@ -894,7 +899,7 @@ const Profile = ({ currentUser, onClose, onPhotoUpdate, onProfileUpdate }) => {
                                             onChange={(e) => {
                                                 const val = e.target.value.replace(/[^0-9+\s\-()]/g, '');
                                                 if (val.length <= 20) {
-                                                    setFormData({ ...formData, phone: val });
+                                                    setFormData(prev => ({ ...prev, phone: val }));
                                                 }
                                             }}
                                             placeholder="+8801XXXXXXXXX or 01XXXXXXXXX"
@@ -910,8 +915,8 @@ const Profile = ({ currentUser, onClose, onPhotoUpdate, onProfileUpdate }) => {
                                             type="email"
                                             className="profile-drawer-input"
                                             value={formData.email}
-                                            onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                                            placeholder="admin@ani-enterprise.com"
+                                            onChange={(e) => setFormData(prev => ({ ...prev, email: e.target.value }))}
+                                            placeholder="email@anienterprises.com.bd"
                                         />
                                     </div>
                                 </div>

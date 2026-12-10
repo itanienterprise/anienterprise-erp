@@ -687,7 +687,7 @@ const seedAdminUser = async () => {
       const adminUser = await User.findOne({ username: defaultUsername });
       if (adminUser) {
         let updated = false;
-        if (!adminUser.email) {
+        if (!adminUser.email || adminUser.email === 'admin@ani-enterprise.com') {
           adminUser.email = defaultAdminEmail;
           updated = true;
         }
@@ -8771,6 +8771,7 @@ apiRouter.get('/api/auth/check', async (req, res) => {
       if (isAdmin) {
         req.session.user.role = 'Admin';
         req.session.user.name = userRecord?.name || req.session.user.name || 'Administrator';
+        req.session.user.email = userRecord?.email || req.session.user.email || '';
         req.session.user.designation = userRecord?.designation || req.session.user.designation || 'System Administrator';
         req.session.user.department = userRecord?.department || req.session.user.department || 'Management';
         req.session.user.employeeId = 'ADMIN-001';
@@ -8814,6 +8815,7 @@ apiRouter.get('/api/auth/check', async (req, res) => {
         const displayRole = await resolveRoleToDisplay(decryptedEmp.role);
         req.session.user.role = displayRole;
         req.session.user.name = decryptedEmp.name || req.session.user.name;
+        req.session.user.email = decryptedEmp.email || userRecord?.email || req.session.user.email || '';
         req.session.user.designation = decryptedEmp.designation || '';
         req.session.user.department = decryptedEmp.department || '';
         req.session.user.employeeId = decryptedEmp.employeeId || req.session.user.username;
@@ -8930,17 +8932,21 @@ apiRouter.put('/api/profile', async (req, res) => {
 
     if (user.username === 'admin') {
       const updateFields = {};
-      if (phone !== undefined) updateFields.phone = phone;
-      if (email !== undefined) updateFields.email = email;
-      if (name !== undefined) updateFields.name = name;
-      if (designation !== undefined) updateFields.designation = designation;
-      if (department !== undefined) updateFields.department = department;
+      if (phone !== undefined) updateFields.phone = String(phone).trim();
+      if (email !== undefined) updateFields.email = String(email).trim();
+      if (name !== undefined) updateFields.name = String(name).trim();
+      if (designation !== undefined) updateFields.designation = String(designation).trim();
+      if (department !== undefined) updateFields.department = String(department).trim();
 
       const updatedUser = await User.findOneAndUpdate(
         { username: 'admin' },
-        updateFields,
+        { $set: updateFields },
         { returnDocument: 'after' }
       );
+
+      if (!updatedUser) {
+        return res.status(404).json({ message: 'Admin user record not found' });
+      }
 
       if (req.session.user) {
         if (updatedUser.phone !== undefined) req.session.user.phone = updatedUser.phone;

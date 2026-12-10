@@ -4977,10 +4977,16 @@ function App() {
             }}
             onPhotoUpdate={(newPhoto, newAvatar) => {
               setCurrentUser(prev => {
+                if (!prev) return prev;
+                const nextPhoto = newPhoto !== undefined ? newPhoto : prev.profilePhoto;
+                const nextAvatar = newAvatar !== undefined ? newAvatar : prev.avatarPhoto;
+                if (prev.profilePhoto === nextPhoto && prev.avatarPhoto === nextAvatar) {
+                  return prev;
+                }
                 const updated = {
                   ...prev,
-                  ...(newPhoto !== undefined ? { profilePhoto: newPhoto } : {}),
-                  ...(newAvatar !== undefined ? { avatarPhoto: newAvatar } : {})
+                  profilePhoto: nextPhoto,
+                  avatarPhoto: nextAvatar
                 };
                 const safe = sanitizeUserForStorage(updated);
                 safeStorage.setItem(localStorage, 'currentUser', JSON.stringify(safe));

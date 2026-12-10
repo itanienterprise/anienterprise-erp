@@ -555,7 +555,7 @@ const Dashboard = ({
   const profileDesignation = userProfile?.designation || currentUser?.designation || (isAdminUser ? 'System Administrator' : '');
   const profileDepartment = userProfile?.department || currentUser?.department || (isAdminUser ? 'Management' : '');
   const profilePhone = userProfile?.phone || currentUser?.phone || '';
-  const profileEmail = userProfile?.email || currentUser?.email || (isAdminUser ? 'admin@ani-enterprise.com' : '');
+  const profileEmail = userProfile?.email || currentUser?.email || (isAdminUser ? 'it@anienterprises.com.bd' : '');
   const profilePhoto = userPhoto || userProfile?.profilePhoto || currentUser?.profilePhoto || currentUser?.photo || null;
 
   const formatDateDMY = useCallback((dateStr) => {
