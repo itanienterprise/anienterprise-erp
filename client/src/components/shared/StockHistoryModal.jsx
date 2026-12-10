@@ -95,6 +95,7 @@ const StockHistoryModal = ({
     salesRecords,
     warehouseData,
     damages,
+    products = [],
     setShowProductHistoryReport,
     setProductHistoryReportData
 }) => {
@@ -136,17 +137,80 @@ const StockHistoryModal = ({
         setExpandedHistoryId(null);
     };
 
+    const productNameMap = useMemo(() => {
+        const map = new Map();
+        const knownAliases = {
+            'wheat bran': 'BRAN',
+            'wheat bran (feed grade)': 'BRAN',
+            'bran': 'BRAN',
+            'red whole lentils': 'MOSUR DAL',
+            'red whole lentils (masur)': 'MOSUR DAL',
+            'mosur dal': 'MOSUR DAL',
+            'masur dal': 'MOSUR DAL',
+            'grass pea': 'KHESHARI DAL',
+            'grass pea (khesari dal)': 'KHESHARI DAL',
+            'kheshari dal': 'KHESHARI DAL',
+            'khesari dal': 'KHESHARI DAL',
+            'groundnut (in shell)': 'GROUND NUT',
+            'ground nut': 'GROUND NUT',
+            'non basmati boiled rice': 'RICE',
+            'fresh tomato': 'TOMATO',
+            'fresh valencia oranges (malta)': 'MALTA',
+            'malta': 'MALTA',
+            'fresh orange': 'ORANGE',
+            'orange': 'ORANGE',
+            'fresh anar (pomegranate)': 'ANAR (POMEGRANATE)',
+            'anar': 'ANAR (POMEGRANATE)',
+            'drum stick (sozna data)': 'DRUM STICK',
+            'fresh ginger (non-seed)': 'GINGER',
+            'grapes grade b': 'FRESH GRAPES'
+        };
+        Object.entries(knownAliases).forEach(([k, v]) => {
+            map.set(k.trim().toLowerCase(), v);
+        });
+        (products || []).forEach(p => {
+            if (p.name) {
+                const n = p.name.trim().toLowerCase();
+                map.set(n, p.name);
+                if (n.endsWith('s')) map.set(n.slice(0, -1), p.name);
+            }
+            if (p.ipName) {
+                const ip = p.ipName.trim().toLowerCase();
+                map.set(ip, p.name);
+                if (ip.endsWith('s')) map.set(ip.slice(0, -1), p.name);
+                const stripped = ip.replace(/\(.*?\)/g, '').trim();
+                if (stripped) {
+                    map.set(stripped, p.name);
+                    if (stripped.endsWith('s')) map.set(stripped.slice(0, -1), p.name);
+                }
+            }
+        });
+        return map;
+    }, [products]);
+
+    const resolveHistoryProductName = (name) => {
+        if (!name) return '';
+        const key = String(name).trim().toLowerCase();
+        const direct = productNameMap.get(key);
+        if (direct) return direct.trim().toLowerCase();
+        if (key.endsWith('s')) {
+            const sing = productNameMap.get(key.slice(0, -1));
+            if (sing) return sing.trim().toLowerCase();
+        }
+        return key;
+    };
+
     const activePurchaseHistory = useMemo(() => {
         if (!viewRecord) return [];
         const searchLower = historySearchQuery.toLowerCase().trim();
-        const productName = (viewRecord.productName || viewRecord.name || '').trim().toLowerCase();
+        const productName = resolveHistoryProductName(viewRecord.productName || viewRecord.name);
         const consumedWhIds = new Set();
 
         const filteredRaw = (stockRecords || []).filter(item => {
             const status = (item.status || '').toLowerCase();
             if (status.includes('requested') || status.includes('rejected') || status.includes('deleted')) return false;
 
-            const matchesProduct = (item.productName || item.product || '').trim().toLowerCase() === productName;
+            const matchesProduct = resolveHistoryProductName(item.productName || item.product) === productName;
             if (!matchesProduct) return false;
 
             if (historyFilters.startDate && isBeforeDate(item.date, historyFilters.startDate)) return false;
@@ -181,7 +245,7 @@ const StockHistoryModal = ({
             const normalizeStr = (s) => (s || '').toString().trim().toLowerCase();
             const targetLC = normalizeStr(item.lcNo);
             const targetTruck = normalizeStr(item.truckNo);
-            const targetProd = normalizeStr(item.productName || item.product);
+            const targetProd = resolveHistoryProductName(item.productName || item.product);
             const targetBrand = normalizeStr(item.brand);
 
             const relatedWhRecords = (warehouseData || []).filter(w => {
@@ -189,7 +253,7 @@ const StockHistoryModal = ({
                 if (w.isTransferLog) return false;
                 const wLC = normalizeStr(w.lcNo);
                 const wTruck = normalizeStr(w.truckNo);
-                const wProd = normalizeStr(w.productName || w.product);
+                const wProd = resolveHistoryProductName(w.productName || w.product);
                 const wBrand = normalizeStr(w.brand);
                 const wWh = normalizeStr(w.whName || w.warehouse);
                 const itemWh = normalizeStr(item.whName || item.warehouse);
@@ -207,7 +271,7 @@ const StockHistoryModal = ({
                 const otherMatchingStocks = filteredRaw.filter(s => {
                     const sLC = normalizeStr(s.lcNo);
                     const sTruck = normalizeStr(s.truckNo);
-                    const sProd = normalizeStr(s.productName || s.product);
+                    const sProd = resolveHistoryProductName(s.productName || s.product);
                     const sBrand = normalizeStr(s.brand);
                     return sLC === wLC && sProd === wProd && sBrand === wBrand && (sTruck === wTruck || (!sTruck && !wTruck));
                 });
@@ -342,7 +406,7 @@ const StockHistoryModal = ({
             if (wLc && knownLcSet.has(wLc)) return false;
 
             const wWh = (w.whName || w.warehouse || '').trim().toLowerCase();
-            const wProd = (w.productName || w.product || '').trim().toLowerCase();
+            const wProd = resolveHistoryProductName(w.productName || w.product);
             const wBrand = (w.brand || '').trim().toLowerCase();
             const destKey = `${wWh}_${wProd}_${wBrand}_${wLc}`;
             if (transferDestKeys.has(destKey)) return false;
@@ -417,19 +481,19 @@ const StockHistoryModal = ({
             if (aVal > bVal) return sortConfig.direction === 'asc' ? 1 : -1;
             return 0;
         });
-    }, [viewRecord, stockRecords, historySearchQuery, historyFilters, warehouseData, sortConfig]);
+    }, [viewRecord, stockRecords, historySearchQuery, historyFilters, warehouseData, sortConfig, productNameMap]);
 
     const activeSaleHistory = useMemo(() => {
         if (!viewRecord) return [];
         const searchLower = historySearchQuery.toLowerCase().trim();
-        const productName = (viewRecord.productName || viewRecord.name || '').trim().toLowerCase();
+        const productName = resolveHistoryProductName(viewRecord.productName || viewRecord.name);
 
         const filteredSales = (salesRecords || []).filter(sale => {
             const status = (sale.status || '').toLowerCase();
             if (status && (status.includes('rejected') || status.includes('deleted'))) return false;
 
             const matchingItems = (sale.items || []).filter(item =>
-                (item.productName || '').trim().toLowerCase() === productName
+                resolveHistoryProductName(item.productName || item.product) === productName
             );
             if (matchingItems.length === 0) return false;
 
@@ -469,7 +533,7 @@ const StockHistoryModal = ({
         const flattened = [];
         filteredSales.forEach(sale => {
             const matchingItems = (sale.items || []).filter(item =>
-                (item.productName || '').trim().toLowerCase() === productName
+                resolveHistoryProductName(item.productName || item.product) === productName
             );
             matchingItems.forEach(item => {
                 const itemBrandEntries = (item.brandEntries && item.brandEntries.length > 0) 
@@ -502,12 +566,12 @@ const StockHistoryModal = ({
                     
                     const brandLower = (entry.brand || '').trim().toLowerCase();
                     let purchaseRecord = stockRecords.find(s =>
-                        (s.productName || '').trim().toLowerCase() === productName &&
+                        resolveHistoryProductName(s.productName || s.product) === productName &&
                         (s.brand || '').trim().toLowerCase() === brandLower
                     );
                     if (!purchaseRecord) {
                         purchaseRecord = stockRecords.find(s =>
-                            (s.productName || '').trim().toLowerCase() === productName
+                            resolveHistoryProductName(s.productName || s.product) === productName
                         );
                     }
                     const pktSize = parseFloat(purchaseRecord?.packetSize) || 0;
@@ -537,15 +601,15 @@ const StockHistoryModal = ({
             if (aVal > bVal) return sortConfig.direction === 'asc' ? 1 : -1;
             return 0;
         });
-    }, [viewRecord, salesRecords, stockRecords, historySearchQuery, historyFilters, sortConfig]);
+    }, [viewRecord, salesRecords, stockRecords, historySearchQuery, historyFilters, sortConfig, productNameMap]);
 
     const historyOptions = useMemo(() => {
         if (!viewRecord) return { lcNos: [], ports: [], brands: [], warehouses: [] };
-        const productName = (viewRecord.productName || viewRecord.name || '').trim().toLowerCase();
-        const records = stockRecords.filter(r => (r.productName || r.product || '').trim().toLowerCase() === productName);
+        const productName = resolveHistoryProductName(viewRecord.productName || viewRecord.name);
+        const records = stockRecords.filter(r => resolveHistoryProductName(r.productName || r.product) === productName);
         
         const whFromStock = records.map(r => r.warehouse || r.whName).filter(Boolean);
-        const whFromWh = (warehouseData || []).filter(w => (w.productName || w.product || '').trim().toLowerCase() === productName).map(w => w.whName || w.warehouse).filter(Boolean);
+        const whFromWh = (warehouseData || []).filter(w => resolveHistoryProductName(w.productName || w.product) === productName).map(w => w.whName || w.warehouse).filter(Boolean);
         const warehouses = [...new Set([...whFromStock, ...whFromWh])].sort();
 
         // Collect LC Nos from purchase records
@@ -553,7 +617,7 @@ const StockHistoryModal = ({
         // Also collect LC Nos from sale brand entries for this product
         const lcNosFromSales = (salesRecords || []).flatMap(sale =>
             (sale.items || []).flatMap(item => {
-                if ((item.productName || '').trim().toLowerCase() !== productName) return [];
+                if (resolveHistoryProductName(item.productName || item.product) !== productName) return [];
                 return [
                     item.lcNo,
                     sale.lcNo,
@@ -569,7 +633,7 @@ const StockHistoryModal = ({
             brands: [...new Set(records.flatMap(r => [r.brand, ...(r.entries || []).map(e => e.brand), ...(r.brandEntries || []).map(e => e.brand)]).filter(Boolean))].sort(),
             warehouses
         };
-    }, [viewRecord, stockRecords, warehouseData, salesRecords]);
+    }, [viewRecord, stockRecords, warehouseData, salesRecords, productNameMap]);
 
     const handleGenerateProductReport = () => {
         if (!viewRecord) return;

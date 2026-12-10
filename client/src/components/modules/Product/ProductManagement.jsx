@@ -860,6 +860,7 @@ const ProductManagement = ({
                     salesRecords={salesRecords}
                     warehouseData={warehouseData}
                     damages={damages}
+                    products={products}
                     setShowProductHistoryReport={setShowProductHistoryReport}
                     setProductHistoryReportData={setProductHistoryReportData}
                 />
