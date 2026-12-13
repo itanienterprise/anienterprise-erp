@@ -5992,12 +5992,227 @@ const initialLcFilterState = {
     selectedYear: new Date().getFullYear(),
     startDate: '',
     endDate: '',
-    port: '',
-    exporterName: '',
-    importerName: '',
-    productName: '',
-    bankName: '',
+    port: [],
+    exporterName: [],
+    importerName: [],
+    productName: [],
+    bankName: [],
     lcStatus: 'All'
+};
+
+const normalizeLcFilterArray = (val) => {
+    if (Array.isArray(val)) return val.map(v => String(v || '').trim()).filter(Boolean);
+    if (typeof val === 'string' && val.trim()) return [val.trim()];
+    return [];
+};
+
+const LcMultiSelectFilter = ({
+    label,
+    placeholder,
+    options = [],
+    selectedValues = [],
+    searchValue = '',
+    isOpen = false,
+    containerRef,
+    compact = false,
+    onOpen,
+    onClose,
+    onSearchChange,
+    onToggleOption,
+    onClearAll
+}) => {
+    const inputRef = useRef(null);
+    const [highlightedIndex, setHighlightedIndex] = useState(0);
+
+    const normalizedSelected = useMemo(
+        () => normalizeLcFilterArray(selectedValues),
+        [selectedValues]
+    );
+
+    const selectedNormSet = useMemo(
+        () => new Set(normalizedSelected.map(v => v.toLowerCase())),
+        [normalizedSelected]
+    );
+
+    useEffect(() => {
+        setHighlightedIndex(0);
+    }, [searchValue, isOpen]);
+
+    const handleKeyDown = (e) => {
+        if (!isOpen) {
+            if (e.key === 'ArrowDown' || e.key === 'Enter') {
+                e.preventDefault();
+                onOpen();
+            }
+            return;
+        }
+
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            if (options.length > 0) {
+                setHighlightedIndex(prev => (prev < options.length - 1 ? prev + 1 : 0));
+            }
+        } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (options.length > 0) {
+                setHighlightedIndex(prev => (prev > 0 ? prev - 1 : options.length - 1));
+            }
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            if (options.length > 0) {
+                const target = options[highlightedIndex] !== undefined ? options[highlightedIndex] : options[0];
+                if (target) onToggleOption(target);
+            }
+        } else if (e.key === 'Escape') {
+            e.preventDefault();
+            onClose();
+            inputRef.current?.blur();
+        }
+    };
+
+    const hasClearable = Boolean(searchValue) || normalizedSelected.length > 0;
+
+    return (
+        <div className={`space-y-1.5 relative ${isOpen ? 'z-[130]' : ''}`} ref={containerRef}>
+            <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">{label}</label>
+                {normalizedSelected.length > 0 && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-700 leading-none">
+                        {normalizedSelected.length} selected
+                    </span>
+                )}
+            </div>
+            <div className="relative">
+                <input
+                    ref={inputRef}
+                    type="text"
+                    value={searchValue}
+                    onChange={(e) => {
+                        onSearchChange(e.target.value);
+                        if (!isOpen) onOpen();
+                    }}
+                    onFocus={() => onOpen()}
+                    onClick={() => {
+                        if (!isOpen) onOpen();
+                    }}
+                    onKeyDown={handleKeyDown}
+                    placeholder={normalizedSelected.length > 0 ? `Add ${label.toLowerCase()}...` : placeholder}
+                    className={`w-full px-4 py-2.5 bg-white border rounded-xl text-sm focus:ring-2 focus:ring-blue-500/10 focus:border-blue-500 outline-none transition-all shadow-sm hover:border-gray-200 ${hasClearable ? 'pr-14' : 'pr-10'} ${normalizedSelected.length > 0 ? 'border-blue-200 placeholder:text-gray-400' : 'border-gray-100 placeholder:text-gray-300'}`}
+                />
+                <div className="absolute right-3.5 top-1/2 -translate-y-1/2 flex items-center gap-2">
+                    {hasClearable && (
+                        <button
+                            type="button"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                if (searchValue) {
+                                    onSearchChange('');
+                                    inputRef.current?.focus();
+                                } else {
+                                    onClearAll();
+                                }
+                            }}
+                            title={searchValue ? 'Clear search' : `Clear selected ${label.toLowerCase()}`}
+                            className="text-gray-400 hover:text-gray-600 transition-colors"
+                        >
+                            <XIcon className="w-4 h-4" />
+                        </button>
+                    )}
+                    <SearchIcon className="w-4 h-4 text-gray-300 pointer-events-none" />
+                </div>
+
+                {isOpen && (
+                    <div className="absolute left-0 right-0 z-[140] mt-1 bg-white border border-gray-100 rounded-xl shadow-xl overflow-hidden">
+                        {normalizedSelected.length > 0 && (
+                            <div className="px-3 py-1.5 border-b border-gray-100 bg-gray-50/70 flex items-center justify-between text-[11px]">
+                                <span className="text-gray-500 font-medium">{normalizedSelected.length} selected</span>
+                                <button
+                                    type="button"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        onClearAll();
+                                        inputRef.current?.focus();
+                                    }}
+                                    className="text-blue-600 hover:text-blue-700 font-bold"
+                                >
+                                    Clear all
+                                </button>
+                            </div>
+                        )}
+                        <div className="max-h-48 overflow-y-auto py-1 lc-manage-select">
+                            {options.length > 0 ? (
+                                options.map((opt, idx) => {
+                                    const isChecked = selectedNormSet.has(String(opt || '').trim().toLowerCase());
+                                    const isHighlighted = highlightedIndex === idx;
+                                    return (
+                                        <button
+                                            key={opt}
+                                            type="button"
+                                            onMouseEnter={() => setHighlightedIndex(idx)}
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                onToggleOption(opt);
+                                                inputRef.current?.focus();
+                                            }}
+                                            title={opt}
+                                            className={`w-full px-3 py-2 text-left text-sm transition-colors flex items-center gap-2.5 ${
+                                                isChecked
+                                                    ? 'bg-blue-50/70 text-blue-700 font-semibold'
+                                                    : isHighlighted
+                                                        ? 'bg-gray-50 text-gray-900 font-medium'
+                                                        : 'text-gray-700 hover:bg-blue-50 font-medium'
+                                            }`}
+                                        >
+                                            <span
+                                                className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
+                                                    isChecked
+                                                        ? 'bg-blue-600 border-blue-600 text-white'
+                                                        : 'border-gray-300 bg-white'
+                                                }`}
+                                            >
+                                                {isChecked && <CheckIcon className="w-3 h-3 stroke-[3]" />}
+                                            </span>
+                                            <span className="truncate uppercase">{opt}</span>
+                                        </button>
+                                    );
+                                })
+                            ) : (
+                                <div className="px-4 py-3 text-center text-xs text-gray-400">
+                                    No matching options
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                )}
+            </div>
+
+            {normalizedSelected.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1 max-h-20 overflow-y-auto lc-manage-select">
+                    {normalizedSelected.map((val) => (
+                        <span
+                            key={val}
+                            title={val}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 border border-blue-200/80 text-blue-700 text-[11px] font-semibold uppercase max-w-full"
+                        >
+                            <span className={`truncate ${compact ? 'max-w-[130px]' : 'max-w-[320px]'}`}>{val}</span>
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    onToggleOption(val);
+                                }}
+                                className="text-blue-400 hover:text-blue-700 shrink-0 transition-colors"
+                                title={`Remove ${val}`}
+                                aria-label={`Remove ${val}`}
+                            >
+                                <XIcon className="w-3 h-3" />
+                            </button>
+                        </span>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
 };
 
 // Helper: get short display name for a bank
@@ -6082,11 +6297,11 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
             quickRange: 'all',
             startDate: '',
             endDate: '',
-            port: '',
-            exporterName: '',
-            importerName: '',
-            productName: '',
-            bankName: '',
+            port: [],
+            exporterName: [],
+            importerName: [],
+            productName: [],
+            bankName: [],
             lcStatus: 'All'
         });
 
@@ -6676,6 +6891,7 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
                 !lcFilterButtonRef.current.contains(event.target)
             ) {
                 setShowLcFilterPanel(false);
+                setFilterDropdownOpen(initialFilterDropdownState);
             }
         };
 
@@ -6708,6 +6924,10 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
             const isOutside = refsToCheck.every(ref => !ref.current || !ref.current.contains(event.target));
             if (isOutside) {
                 setFilterDropdownOpen(initialFilterDropdownState);
+                setFilterSearchInputs(prev => ({
+                    ...prev,
+                    [`${openKey}Search`]: ''
+                }));
             }
         };
 
@@ -6715,25 +6935,64 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, [filterDropdownOpen, showLcFilterPanel]);
 
+    const getRecordPort = (record) => {
+        if (!record) return '';
+        if (record.port && String(record.port).trim()) return String(record.port).trim();
+        const linkedPi = record.piNo ? piRecordsRaw.find(p => p.piNumber === record.piNo) : null;
+        return String((linkedPi && (linkedPi.port || linkedPi.portOfDischarge || linkedPi.portOfLoading)) || '').trim();
+    };
+
+    const toggleLcFilterValue = (field, opt) => {
+        const optClean = String(opt || '').trim();
+        if (!optClean) return;
+        const optNorm = optClean.toLowerCase();
+        setLcFilters(prev => {
+            const current = normalizeLcFilterArray(prev[field]);
+            const exists = current.some(v => v.toLowerCase() === optNorm);
+            const next = exists
+                ? current.filter(v => v.toLowerCase() !== optNorm)
+                : [...current, optClean];
+            return { ...prev, [field]: next };
+        });
+    };
+
+    const clearLcFilterField = (field, searchKey) => {
+        setLcFilters(prev => ({ ...prev, [field]: [] }));
+        if (searchKey) {
+            setFilterSearchInputs(prev => ({ ...prev, [searchKey]: '' }));
+        }
+    };
+
     // Advanced Filter Option Helpers
     const getFilteredOptions = (type) => {
+        const dedupeSorted = (list) => {
+            const map = new Map();
+            list.forEach(item => {
+                const trimmed = String(item || '').trim();
+                if (!trimmed) return;
+                const key = trimmed.toLowerCase();
+                if (!map.has(key)) map.set(key, trimmed);
+            });
+            return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+        };
+
         let options = [];
         let search = '';
 
         switch (type) {
             case 'lcFilterPort':
-                options = [...new Set(lcRecords.map(r => (r.port || '').trim()).filter(Boolean))].sort();
+                options = dedupeSorted(lcRecords.map(r => getRecordPort(r)));
                 search = filterSearchInputs.portSearch;
                 break;
             case 'lcFilterExporter':
-                options = [...new Set(lcRecords.map(r => (r.exporterName || '').trim()).filter(Boolean))].sort();
+                options = dedupeSorted(lcRecords.map(r => r.exporterName));
                 search = filterSearchInputs.exporterSearch;
                 break;
             case 'lcFilterImporter':
-                options = [...new Set(lcRecords.map(r => (r.importerName || '').trim()).filter(Boolean))].sort();
+                options = dedupeSorted(lcRecords.map(r => r.importerName));
                 search = filterSearchInputs.importerSearch;
                 break;
-            case 'lcFilterProduct':
+            case 'lcFilterProduct': {
                 const products = [];
                 lcRecords.forEach(r => {
                     if (r.productName) products.push(r.productName.trim());
@@ -6743,18 +7002,21 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
                         });
                     }
                 });
-                options = [...new Set(products)].sort();
+                options = dedupeSorted(products);
                 search = filterSearchInputs.productSearch;
                 break;
+            }
             case 'lcFilterBank':
-                options = [...new Set(lcRecords.map(r => (r.bankName || '').trim()).filter(Boolean))].sort();
+                options = dedupeSorted(lcRecords.map(r => r.bankName));
                 search = filterSearchInputs.bankSearch;
                 break;
             default:
                 return [];
         }
 
-        return options.filter(opt => opt.toLowerCase().includes(search.toLowerCase()));
+        const q = (search || '').trim().toLowerCase();
+        if (!q) return options;
+        return options.filter(opt => opt.toLowerCase().includes(q));
     };
 
     const currentIpList = Array.isArray(formData.ipNumbers) && formData.ipNumbers.length > 0
@@ -9623,6 +9885,26 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
         }
     };
 
+    const selectedFilterPorts = normalizeLcFilterArray(lcFilters.port).map(v => v.toLowerCase());
+    const selectedFilterExporters = normalizeLcFilterArray(lcFilters.exporterName).map(v => v.toLowerCase());
+    const selectedFilterImporters = normalizeLcFilterArray(lcFilters.importerName).map(v => v.toLowerCase());
+    const selectedFilterBanks = normalizeLcFilterArray(lcFilters.bankName).map(v => v.toLowerCase());
+    const selectedFilterProducts = normalizeLcFilterArray(lcFilters.productName).map(v => v.toLowerCase());
+
+    const hasActiveLcFilters = Boolean(
+        lcFilters && (
+            (lcFilters.quickRange && lcFilters.quickRange !== 'all') ||
+            lcFilters.startDate ||
+            lcFilters.endDate ||
+            selectedFilterPorts.length > 0 ||
+            selectedFilterExporters.length > 0 ||
+            selectedFilterImporters.length > 0 ||
+            selectedFilterProducts.length > 0 ||
+            selectedFilterBanks.length > 0 ||
+            (lcFilters.lcStatus && lcFilters.lcStatus !== 'All')
+        )
+    );
+
     const filteredRecords = lcRecords.filter(record => {
         if (isRequestedOnly) {
             const st = (record.status || '').toLowerCase();
@@ -9730,13 +10012,13 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
             }
         }
 
-        if (lcFilters.port && (record.port || '').trim().toLowerCase() !== lcFilters.port.toLowerCase()) return false;
-        if (lcFilters.exporterName && (record.exporterName || '').trim().toLowerCase() !== lcFilters.exporterName.toLowerCase()) return false;
-        if (lcFilters.importerName && (record.importerName || '').trim().toLowerCase() !== lcFilters.importerName.toLowerCase()) return false;
-        if (lcFilters.bankName && (record.bankName || '').trim().toLowerCase() !== lcFilters.bankName.toLowerCase()) return false;
-        if (lcFilters.productName) {
-            const matchesFilterProduct = (record.productName || '').trim().toLowerCase() === lcFilters.productName.toLowerCase() ||
-                (record.productsList && record.productsList.some(p => (p.productName || '').trim().toLowerCase() === lcFilters.productName.toLowerCase()));
+        if (selectedFilterPorts.length > 0 && !selectedFilterPorts.includes(getRecordPort(record).toLowerCase())) return false;
+        if (selectedFilterExporters.length > 0 && !selectedFilterExporters.includes((record.exporterName || '').trim().toLowerCase())) return false;
+        if (selectedFilterImporters.length > 0 && !selectedFilterImporters.includes((record.importerName || '').trim().toLowerCase())) return false;
+        if (selectedFilterBanks.length > 0 && !selectedFilterBanks.includes((record.bankName || '').trim().toLowerCase())) return false;
+        if (selectedFilterProducts.length > 0) {
+            const matchesFilterProduct = selectedFilterProducts.includes((record.productName || '').trim().toLowerCase()) ||
+                (Array.isArray(record.productsList) && record.productsList.some(p => selectedFilterProducts.includes((p.productName || '').trim().toLowerCase())));
             if (!matchesFilterProduct) return false;
         }
 
@@ -10178,9 +10460,9 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
                             <button
                                 ref={lcFilterButtonRef}
                                 onClick={() => setShowLcFilterPanel(!showLcFilterPanel)}
-                                className={`w-full md:w-auto flex items-center justify-center gap-2 px-4 py-2 rounded-xl transition-all border h-[40px] ${showLcFilterPanel || (lcFilters && ((lcFilters.quickRange && lcFilters.quickRange !== 'all') || lcFilters.startDate || lcFilters.endDate || lcFilters.port || lcFilters.exporterName || lcFilters.importerName || lcFilters.productName || lcFilters.bankName || (lcFilters.lcStatus && lcFilters.lcStatus !== 'All'))) ? 'bg-blue-600 border-blue-600 text-white shadow-lg shadow-blue-500/30' : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'}`}
+                                className={`w-full md:w-auto flex items-center justify-center gap-2 px-4 py-2 rounded-xl transition-all border h-[40px] ${showLcFilterPanel || hasActiveLcFilters ? 'bg-blue-600 border-blue-600 text-white shadow-lg shadow-blue-500/30' : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50'}`}
                             >
-                                <FunnelIcon className={`w-4 h-4 ${(showLcFilterPanel || (lcFilters && ((lcFilters.quickRange && lcFilters.quickRange !== 'all') || lcFilters.startDate || lcFilters.endDate || lcFilters.port || lcFilters.exporterName || lcFilters.importerName || lcFilters.productName || lcFilters.bankName || (lcFilters.lcStatus && lcFilters.lcStatus !== 'All')))) ? 'text-white' : 'text-gray-400'}`} />
+                                <FunnelIcon className={`w-4 h-4 ${showLcFilterPanel || hasActiveLcFilters ? 'text-white' : 'text-gray-400'}`} />
                                 <span className="text-sm font-medium">Filter</span>
                             </button>
 
@@ -10193,7 +10475,18 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
                                             type="button"
                                             onClick={() => {
                                                 localStorage.setItem('lc_quick_range_default', 'all');
-                                                setLcFilters({ ...initialLcFilterState, quickRange: 'all', startDate: '', endDate: '' });
+                                                setLcFilters({
+                                                    ...initialLcFilterState,
+                                                    quickRange: 'all',
+                                                    startDate: '',
+                                                    endDate: '',
+                                                    port: [],
+                                                    exporterName: [],
+                                                    importerName: [],
+                                                    productName: [],
+                                                    bankName: [],
+                                                    lcStatus: 'All'
+                                                });
                                                 setFilterSearchInputs({
                                                     portSearch: '',
                                                     exporterSearch: '',
@@ -10288,185 +10581,102 @@ const LCManagement = ({ addNotification, currentUser, highlightId, isRequestedNo
                                         {/* Port & Product Row */}
                                         <div className="grid grid-cols-2 gap-4">
                                             {/* Port Filter */}
-                                            <div className="space-y-1.5 relative" ref={portFilterRef}>
-                                                <label className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Port</label>
-                                                <div className="relative">
-                                                    <input
-                                                        type="text"
-                                                        value={filterSearchInputs.portSearch}
-                                                        onChange={(e) => {
-                                                            setFilterSearchInputs({ ...filterSearchInputs, portSearch: e.target.value });
-                                                            setFilterDropdownOpen({ ...initialFilterDropdownState, port: true });
-                                                        }}
-                                                        onFocus={() => setFilterDropdownOpen({ ...initialFilterDropdownState, port: true })}
-                                                        placeholder={lcFilters.port || "Search Port..."}
-                                                        className={`w-full px-4 py-2.5 bg-white border border-gray-100 rounded-xl text-sm focus:ring-2 focus:ring-blue-500/10 focus:border-blue-500 outline-none transition-all shadow-sm hover:border-gray-200 pr-10 ${lcFilters.port ? 'placeholder:text-gray-900 placeholder:font-semibold' : 'placeholder:text-gray-300'}`}
-                                                    />
-                                                    <div className="absolute right-3.5 top-1/2 -translate-y-1/2 flex items-center gap-2">
-                                                        {lcFilters.port && (
-                                                            <button type="button" onClick={() => { setLcFilters({ ...lcFilters, port: '' }); setFilterSearchInputs({ ...filterSearchInputs, portSearch: '' }); }} className="text-gray-400 hover:text-gray-600">
-                                                                <XIcon className="w-4 h-4" />
-                                                            </button>
-                                                        )}
-                                                        <SearchIcon className="w-4 h-4 text-gray-300 pointer-events-none" />
-                                                    </div>
-                                                </div>
-                                                {filterDropdownOpen.port && (() => {
-                                                    const filtered = getFilteredOptions('lcFilterPort') || [];
-                                                    return filtered.length > 0 ? (
-                                                        <div className="absolute z-[120] mt-1 w-full bg-white border border-gray-100 rounded-xl shadow-xl max-h-48 overflow-y-auto py-1">
-                                                            {filtered.map(opt => (
-                                                                <button key={opt} type="button" onClick={() => { setLcFilters({ ...lcFilters, port: opt }); setFilterSearchInputs({ ...filterSearchInputs, portSearch: '' }); setFilterDropdownOpen(initialFilterDropdownState); }} className="w-full px-4 py-2 text-left text-sm hover:bg-blue-50 transition-colors uppercase font-medium">{opt}</button>
-                                                            ))}
-                                                        </div>
-                                                    ) : null;
-                                                })()}
-                                            </div>
+                                            <LcMultiSelectFilter
+                                                label="Port"
+                                                placeholder="Search Port..."
+                                                options={getFilteredOptions('lcFilterPort')}
+                                                selectedValues={lcFilters.port}
+                                                searchValue={filterSearchInputs.portSearch}
+                                                isOpen={filterDropdownOpen.port}
+                                                containerRef={portFilterRef}
+                                                compact={true}
+                                                onOpen={() => setFilterDropdownOpen({ ...initialFilterDropdownState, port: true })}
+                                                onClose={() => {
+                                                    setFilterDropdownOpen(initialFilterDropdownState);
+                                                    setFilterSearchInputs(prev => ({ ...prev, portSearch: '' }));
+                                                }}
+                                                onSearchChange={(val) => setFilterSearchInputs(prev => ({ ...prev, portSearch: val }))}
+                                                onToggleOption={(opt) => toggleLcFilterValue('port', opt)}
+                                                onClearAll={() => clearLcFilterField('port', 'portSearch')}
+                                            />
 
                                             {/* Product Filter */}
-                                            <div className="space-y-1.5 relative" ref={productFilterRef}>
-                                                <label className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Product</label>
-                                                <div className="relative">
-                                                    <input
-                                                        type="text"
-                                                        value={filterSearchInputs.productSearch}
-                                                        onChange={(e) => {
-                                                            setFilterSearchInputs({ ...filterSearchInputs, productSearch: e.target.value });
-                                                            setFilterDropdownOpen({ ...initialFilterDropdownState, product: true });
-                                                        }}
-                                                        onFocus={() => setFilterDropdownOpen({ ...initialFilterDropdownState, product: true })}
-                                                        placeholder={lcFilters.productName || "Search Product..."}
-                                                        className={`w-full px-4 py-2.5 bg-white border border-gray-100 rounded-xl text-sm focus:ring-2 focus:ring-blue-500/10 focus:border-blue-500 outline-none transition-all shadow-sm hover:border-gray-200 pr-10 ${lcFilters.productName ? 'placeholder:text-gray-900 placeholder:font-semibold' : 'placeholder:text-gray-300'}`}
-                                                    />
-                                                    <div className="absolute right-3.5 top-1/2 -translate-y-1/2 flex items-center gap-2">
-                                                        {lcFilters.productName && (
-                                                            <button type="button" onClick={() => { setLcFilters({ ...lcFilters, productName: '' }); setFilterSearchInputs({ ...filterSearchInputs, productSearch: '' }); }} className="text-gray-400 hover:text-gray-600">
-                                                                <XIcon className="w-4 h-4" />
-                                                            </button>
-                                                        )}
-                                                        <SearchIcon className="w-4 h-4 text-gray-300 pointer-events-none" />
-                                                    </div>
-                                                </div>
-                                                {filterDropdownOpen.product && (() => {
-                                                    const filtered = getFilteredOptions('lcFilterProduct') || [];
-                                                    return filtered.length > 0 ? (
-                                                        <div className="absolute z-[120] mt-1 w-full bg-white border border-gray-100 rounded-xl shadow-xl max-h-48 overflow-y-auto py-1">
-                                                            {filtered.map(opt => (
-                                                                <button key={opt} type="button" onClick={() => { setLcFilters({ ...lcFilters, productName: opt }); setFilterSearchInputs({ ...filterSearchInputs, productSearch: '' }); setFilterDropdownOpen(initialFilterDropdownState); }} className="w-full px-4 py-2 text-left text-sm hover:bg-blue-50 transition-colors uppercase font-medium">{opt}</button>
-                                                            ))}
-                                                        </div>
-                                                    ) : null;
-                                                })()}
-                                            </div>
+                                            <LcMultiSelectFilter
+                                                label="Product"
+                                                placeholder="Search Product..."
+                                                options={getFilteredOptions('lcFilterProduct')}
+                                                selectedValues={lcFilters.productName}
+                                                searchValue={filterSearchInputs.productSearch}
+                                                isOpen={filterDropdownOpen.product}
+                                                containerRef={productFilterRef}
+                                                compact={true}
+                                                onOpen={() => setFilterDropdownOpen({ ...initialFilterDropdownState, product: true })}
+                                                onClose={() => {
+                                                    setFilterDropdownOpen(initialFilterDropdownState);
+                                                    setFilterSearchInputs(prev => ({ ...prev, productSearch: '' }));
+                                                }}
+                                                onSearchChange={(val) => setFilterSearchInputs(prev => ({ ...prev, productSearch: val }))}
+                                                onToggleOption={(opt) => toggleLcFilterValue('productName', opt)}
+                                                onClearAll={() => clearLcFilterField('productName', 'productSearch')}
+                                            />
                                         </div>
 
                                         {/* Importer Filter */}
-                                        <div className="space-y-1.5 relative" ref={importerFilterRef}>
-                                            <label className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Importer</label>
-                                            <div className="relative">
-                                                <input
-                                                    type="text"
-                                                    value={filterSearchInputs.importerSearch}
-                                                    onChange={(e) => {
-                                                        setFilterSearchInputs({ ...filterSearchInputs, importerSearch: e.target.value });
-                                                        setFilterDropdownOpen({ ...initialFilterDropdownState, importer: true });
-                                                    }}
-                                                    onFocus={() => setFilterDropdownOpen({ ...initialFilterDropdownState, importer: true })}
-                                                    placeholder={lcFilters.importerName || "Search Importer..."}
-                                                    className={`w-full px-4 py-2.5 bg-white border border-gray-100 rounded-xl text-sm focus:ring-2 focus:ring-blue-500/10 focus:border-blue-500 outline-none transition-all shadow-sm hover:border-gray-200 pr-10 ${lcFilters.importerName ? 'placeholder:text-gray-900 placeholder:font-semibold' : 'placeholder:text-gray-300'}`}
-                                                />
-                                                <div className="absolute right-3.5 top-1/2 -translate-y-1/2 flex items-center gap-2">
-                                                    {lcFilters.importerName && (
-                                                        <button type="button" onClick={() => { setLcFilters({ ...lcFilters, importerName: '' }); setFilterSearchInputs({ ...filterSearchInputs, importerSearch: '' }); }} className="text-gray-400 hover:text-gray-600">
-                                                            <XIcon className="w-4 h-4" />
-                                                        </button>
-                                                    )}
-                                                    <SearchIcon className="w-4 h-4 text-gray-300 pointer-events-none" />
-                                                </div>
-                                            </div>
-                                            {filterDropdownOpen.importer && (() => {
-                                                const filtered = getFilteredOptions('lcFilterImporter') || [];
-                                                return filtered.length > 0 ? (
-                                                    <div className="absolute z-[120] mt-1 w-full bg-white border border-gray-100 rounded-xl shadow-xl max-h-48 overflow-y-auto py-1">
-                                                        {filtered.map(opt => (
-                                                            <button key={opt} type="button" onClick={() => { setLcFilters({ ...lcFilters, importerName: opt }); setFilterSearchInputs({ ...filterSearchInputs, importerSearch: '' }); setFilterDropdownOpen(initialFilterDropdownState); }} className="w-full px-4 py-2 text-left text-sm hover:bg-blue-50 transition-colors uppercase font-medium">{opt}</button>
-                                                        ))}
-                                                    </div>
-                                                ) : null;
-                                            })()}
-                                        </div>
+                                        <LcMultiSelectFilter
+                                            label="Importer"
+                                            placeholder="Search Importer..."
+                                            options={getFilteredOptions('lcFilterImporter')}
+                                            selectedValues={lcFilters.importerName}
+                                            searchValue={filterSearchInputs.importerSearch}
+                                            isOpen={filterDropdownOpen.importer}
+                                            containerRef={importerFilterRef}
+                                            onOpen={() => setFilterDropdownOpen({ ...initialFilterDropdownState, importer: true })}
+                                            onClose={() => {
+                                                setFilterDropdownOpen(initialFilterDropdownState);
+                                                setFilterSearchInputs(prev => ({ ...prev, importerSearch: '' }));
+                                            }}
+                                            onSearchChange={(val) => setFilterSearchInputs(prev => ({ ...prev, importerSearch: val }))}
+                                            onToggleOption={(opt) => toggleLcFilterValue('importerName', opt)}
+                                            onClearAll={() => clearLcFilterField('importerName', 'importerSearch')}
+                                        />
 
                                         {/* Exporter Filter */}
-                                        <div className="space-y-1.5 relative" ref={exporterFilterRef}>
-                                            <label className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Exporter</label>
-                                            <div className="relative">
-                                                <input
-                                                    type="text"
-                                                    value={filterSearchInputs.exporterSearch}
-                                                    onChange={(e) => {
-                                                        setFilterSearchInputs({ ...filterSearchInputs, exporterSearch: e.target.value });
-                                                        setFilterDropdownOpen({ ...initialFilterDropdownState, exporter: true });
-                                                    }}
-                                                    onFocus={() => setFilterDropdownOpen({ ...initialFilterDropdownState, exporter: true })}
-                                                    placeholder={lcFilters.exporterName || "Search Exporter..."}
-                                                    className={`w-full px-4 py-2.5 bg-white border border-gray-100 rounded-xl text-sm focus:ring-2 focus:ring-blue-500/10 focus:border-blue-500 outline-none transition-all shadow-sm hover:border-gray-200 pr-10 ${lcFilters.exporterName ? 'placeholder:text-gray-900 placeholder:font-semibold' : 'placeholder:text-gray-300'}`}
-                                                />
-                                                <div className="absolute right-3.5 top-1/2 -translate-y-1/2 flex items-center gap-2">
-                                                    {lcFilters.exporterName && (
-                                                        <button type="button" onClick={() => { setLcFilters({ ...lcFilters, exporterName: '' }); setFilterSearchInputs({ ...filterSearchInputs, exporterSearch: '' }); }} className="text-gray-400 hover:text-gray-600">
-                                                            <XIcon className="w-4 h-4" />
-                                                        </button>
-                                                    )}
-                                                    <SearchIcon className="w-4 h-4 text-gray-300 pointer-events-none" />
-                                                </div>
-                                            </div>
-                                            {filterDropdownOpen.exporter && (() => {
-                                                const filtered = getFilteredOptions('lcFilterExporter') || [];
-                                                return filtered.length > 0 ? (
-                                                    <div className="absolute z-[120] mt-1 w-full bg-white border border-gray-100 rounded-xl shadow-xl max-h-48 overflow-y-auto py-1">
-                                                        {filtered.map(opt => (
-                                                            <button key={opt} type="button" onClick={() => { setLcFilters({ ...lcFilters, exporterName: opt }); setFilterSearchInputs({ ...filterSearchInputs, exporterSearch: '' }); setFilterDropdownOpen(initialFilterDropdownState); }} className="w-full px-4 py-2 text-left text-sm hover:bg-blue-50 transition-colors uppercase font-medium">{opt}</button>
-                                                        ))}
-                                                    </div>
-                                                ) : null;
-                                            })()}
-                                        </div>
+                                        <LcMultiSelectFilter
+                                            label="Exporter"
+                                            placeholder="Search Exporter..."
+                                            options={getFilteredOptions('lcFilterExporter')}
+                                            selectedValues={lcFilters.exporterName}
+                                            searchValue={filterSearchInputs.exporterSearch}
+                                            isOpen={filterDropdownOpen.exporter}
+                                            containerRef={exporterFilterRef}
+                                            onOpen={() => setFilterDropdownOpen({ ...initialFilterDropdownState, exporter: true })}
+                                            onClose={() => {
+                                                setFilterDropdownOpen(initialFilterDropdownState);
+                                                setFilterSearchInputs(prev => ({ ...prev, exporterSearch: '' }));
+                                            }}
+                                            onSearchChange={(val) => setFilterSearchInputs(prev => ({ ...prev, exporterSearch: val }))}
+                                            onToggleOption={(opt) => toggleLcFilterValue('exporterName', opt)}
+                                            onClearAll={() => clearLcFilterField('exporterName', 'exporterSearch')}
+                                        />
 
                                         {/* Bank Filter */}
-                                        <div className="space-y-1.5 relative" ref={bankFilterRef}>
-                                            <label className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">Bank</label>
-                                            <div className="relative">
-                                                <input
-                                                    type="text"
-                                                    value={filterSearchInputs.bankSearch}
-                                                    onChange={(e) => {
-                                                        setFilterSearchInputs({ ...filterSearchInputs, bankSearch: e.target.value });
-                                                        setFilterDropdownOpen({ ...initialFilterDropdownState, bank: true });
-                                                    }}
-                                                    onFocus={() => setFilterDropdownOpen({ ...initialFilterDropdownState, bank: true })}
-                                                    placeholder={lcFilters.bankName || "Search Bank..."}
-                                                    className={`w-full px-4 py-2.5 bg-white border border-gray-100 rounded-xl text-sm focus:ring-2 focus:ring-blue-500/10 focus:border-blue-500 outline-none transition-all shadow-sm hover:border-gray-200 pr-10 ${lcFilters.bankName ? 'placeholder:text-gray-900 placeholder:font-semibold' : 'placeholder:text-gray-300'}`}
-                                                />
-                                                <div className="absolute right-3.5 top-1/2 -translate-y-1/2 flex items-center gap-2">
-                                                    {lcFilters.bankName && (
-                                                        <button type="button" onClick={() => { setLcFilters({ ...lcFilters, bankName: '' }); setFilterSearchInputs({ ...filterSearchInputs, bankSearch: '' }); }} className="text-gray-400 hover:text-gray-600">
-                                                            <XIcon className="w-4 h-4" />
-                                                        </button>
-                                                    )}
-                                                    <SearchIcon className="w-4 h-4 text-gray-300 pointer-events-none" />
-                                                </div>
-                                            </div>
-                                            {filterDropdownOpen.bank && (() => {
-                                                const filtered = getFilteredOptions('lcFilterBank') || [];
-                                                return filtered.length > 0 ? (
-                                                    <div className="absolute z-[120] mt-1 w-full bg-white border border-gray-100 rounded-xl shadow-xl max-h-48 overflow-y-auto py-1">
-                                                        {filtered.map(opt => (
-                                                            <button key={opt} type="button" onClick={() => { setLcFilters({ ...lcFilters, bankName: opt }); setFilterSearchInputs({ ...filterSearchInputs, bankSearch: '' }); setFilterDropdownOpen(initialFilterDropdownState); }} className="w-full px-4 py-2 text-left text-sm hover:bg-blue-50 transition-colors uppercase font-medium">{opt}</button>
-                                                        ))}
-                                                    </div>
-                                                ) : null;
-                                            })()}
-                                        </div>
+                                        <LcMultiSelectFilter
+                                            label="Bank"
+                                            placeholder="Search Bank..."
+                                            options={getFilteredOptions('lcFilterBank')}
+                                            selectedValues={lcFilters.bankName}
+                                            searchValue={filterSearchInputs.bankSearch}
+                                            isOpen={filterDropdownOpen.bank}
+                                            containerRef={bankFilterRef}
+                                            onOpen={() => setFilterDropdownOpen({ ...initialFilterDropdownState, bank: true })}
+                                            onClose={() => {
+                                                setFilterDropdownOpen(initialFilterDropdownState);
+                                                setFilterSearchInputs(prev => ({ ...prev, bankSearch: '' }));
+                                            }}
+                                            onSearchChange={(val) => setFilterSearchInputs(prev => ({ ...prev, bankSearch: val }))}
+                                            onToggleOption={(opt) => toggleLcFilterValue('bankName', opt)}
+                                            onClearAll={() => clearLcFilterField('bankName', 'bankSearch')}
+                                        />
 
                                         {/* Status Filter */}
                                         <div className="space-y-1.5">

@@ -8602,50 +8602,38 @@ export const generateLCManagementReportPDF = (reportData, totals, searchQuery = 
             doc.text(`"${searchQuery}"`, margin + 25, yPos);
         }
 
-        // Importer
-        if (filters.importerName) {
+        const formatFilterVal = (val) => {
+            if (Array.isArray(val)) return val.map(v => String(v || '').trim()).filter(Boolean).join(', ');
+            return val ? String(val).trim() : '';
+        };
+        const renderFilterRow = (label, rawVal) => {
+            const text = formatFilterVal(rawVal);
+            if (!text) return;
             yPos += 5;
             doc.setFont('helvetica', 'bold');
-            doc.text("Importer:", margin, yPos);
+            doc.text(label, margin, yPos);
             doc.setFont('helvetica', 'normal');
-            doc.text(filters.importerName, margin + 25, yPos);
-        }
+            const lines = doc.splitTextToSize(text, pageWidth - margin * 2 - 25);
+            doc.text(lines, margin + 25, yPos);
+            if (lines.length > 1) {
+                yPos += (lines.length - 1) * 4.5;
+            }
+        };
+
+        // Importer
+        renderFilterRow("Importer:", filters.importerName);
 
         // Exporter
-        if (filters.exporterName) {
-            yPos += 5;
-            doc.setFont('helvetica', 'bold');
-            doc.text("Exporter:", margin, yPos);
-            doc.setFont('helvetica', 'normal');
-            doc.text(filters.exporterName, margin + 25, yPos);
-        }
+        renderFilterRow("Exporter:", filters.exporterName);
 
         // Port
-        if (filters.port) {
-            yPos += 5;
-            doc.setFont('helvetica', 'bold');
-            doc.text("Port:", margin, yPos);
-            doc.setFont('helvetica', 'normal');
-            doc.text(filters.port, margin + 25, yPos);
-        }
+        renderFilterRow("Port:", filters.port);
 
         // Product
-        if (filters.productName) {
-            yPos += 5;
-            doc.setFont('helvetica', 'bold');
-            doc.text("Product:", margin, yPos);
-            doc.setFont('helvetica', 'normal');
-            doc.text(filters.productName, margin + 25, yPos);
-        }
+        renderFilterRow("Product:", filters.productName);
 
         // Bank
-        if (filters.bankName) {
-            yPos += 5;
-            doc.setFont('helvetica', 'bold');
-            doc.text("Bank:", margin, yPos);
-            doc.setFont('helvetica', 'normal');
-            doc.text(filters.bankName, margin + 25, yPos);
-        }
+        renderFilterRow("Bank:", filters.bankName);
 
         // Data Preparation
         const tableHeaders = [
@@ -8850,50 +8838,38 @@ export const generateLCBillReportPDF = (reportData, totals, searchQuery = '', fi
             doc.text(`"${searchQuery}"`, margin + 25, yPos);
         }
 
-        // Importer
-        if (filters.importerName) {
+        const formatFilterVal = (val) => {
+            if (Array.isArray(val)) return val.map(v => String(v || '').trim()).filter(Boolean).join(', ');
+            return val ? String(val).trim() : '';
+        };
+        const renderFilterRow = (label, rawVal) => {
+            const text = formatFilterVal(rawVal);
+            if (!text) return;
             yPos += 5;
             doc.setFont('helvetica', 'bold');
-            doc.text("Importer:", margin, yPos);
+            doc.text(label, margin, yPos);
             doc.setFont('helvetica', 'normal');
-            doc.text(filters.importerName, margin + 25, yPos);
-        }
+            const lines = doc.splitTextToSize(text, pageWidth - margin * 2 - 25);
+            doc.text(lines, margin + 25, yPos);
+            if (lines.length > 1) {
+                yPos += (lines.length - 1) * 4.5;
+            }
+        };
+
+        // Importer
+        renderFilterRow("Importer:", filters.importerName);
 
         // Exporter
-        if (filters.exporterName) {
-            yPos += 5;
-            doc.setFont('helvetica', 'bold');
-            doc.text("Exporter:", margin, yPos);
-            doc.setFont('helvetica', 'normal');
-            doc.text(filters.exporterName, margin + 25, yPos);
-        }
+        renderFilterRow("Exporter:", filters.exporterName);
 
         // Port
-        if (filters.port) {
-            yPos += 5;
-            doc.setFont('helvetica', 'bold');
-            doc.text("Port:", margin, yPos);
-            doc.setFont('helvetica', 'normal');
-            doc.text(filters.port, margin + 25, yPos);
-        }
+        renderFilterRow("Port:", filters.port);
 
         // Product
-        if (filters.productName) {
-            yPos += 5;
-            doc.setFont('helvetica', 'bold');
-            doc.text("Product:", margin, yPos);
-            doc.setFont('helvetica', 'normal');
-            doc.text(filters.productName, margin + 25, yPos);
-        }
+        renderFilterRow("Product:", filters.productName);
 
         // Bank
-        if (filters.bankName) {
-            yPos += 5;
-            doc.setFont('helvetica', 'bold');
-            doc.text("Bank:", margin, yPos);
-            doc.setFont('helvetica', 'normal');
-            doc.text(filters.bankName, margin + 25, yPos);
-        }
+        renderFilterRow("Bank:", filters.bankName);
 
         // Data Preparation - sorted in ascending chronological order by date
         const tableHeaders = [

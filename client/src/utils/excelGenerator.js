@@ -1322,13 +1322,22 @@ export const generateLCManagementReportExcel = (reportData = [], totals = {}, se
             currentDateStr
         ]);
 
+        const formatFilterVal = (val) => {
+            if (Array.isArray(val)) return val.map(v => String(v || '').trim()).filter(Boolean).join(', ');
+            return val ? String(val).trim() : '';
+        };
         const filterBadges = [];
         if (searchQuery) filterBadges.push(`Search: "${searchQuery}"`);
-        if (filters?.importerName) filterBadges.push(`Importer: ${filters.importerName}`);
-        if (filters?.exporterName) filterBadges.push(`Exporter: ${filters.exporterName}`);
-        if (filters?.port) filterBadges.push(`Port: ${filters.port}`);
-        if (filters?.productName) filterBadges.push(`Product: ${filters.productName}`);
-        if (filters?.bankName) filterBadges.push(`Bank: ${filters.bankName}`);
+        const importerFilterText = formatFilterVal(filters?.importerName);
+        const exporterFilterText = formatFilterVal(filters?.exporterName);
+        const portFilterText = formatFilterVal(filters?.port);
+        const productFilterText = formatFilterVal(filters?.productName);
+        const bankFilterText = formatFilterVal(filters?.bankName);
+        if (importerFilterText) filterBadges.push(`Importer: ${importerFilterText}`);
+        if (exporterFilterText) filterBadges.push(`Exporter: ${exporterFilterText}`);
+        if (portFilterText) filterBadges.push(`Port: ${portFilterText}`);
+        if (productFilterText) filterBadges.push(`Product: ${productFilterText}`);
+        if (bankFilterText) filterBadges.push(`Bank: ${bankFilterText}`);
 
         if (filterBadges.length > 0) {
             rows.push(['Filters Applied:', filterBadges.join('  |  ')]);
@@ -1473,13 +1482,22 @@ export const generateLCBillReportExcel = (reportData = [], totals = {}, searchQu
             currentDateStr
         ]);
 
+        const formatFilterVal = (val) => {
+            if (Array.isArray(val)) return val.map(v => String(v || '').trim()).filter(Boolean).join(', ');
+            return val ? String(val).trim() : '';
+        };
         const filterBadges = [];
         if (searchQuery) filterBadges.push(`Search: "${searchQuery}"`);
-        if (filters?.importerName) filterBadges.push(`Importer: ${filters.importerName}`);
-        if (filters?.exporterName) filterBadges.push(`Exporter: ${filters.exporterName}`);
-        if (filters?.port) filterBadges.push(`Port: ${filters.port}`);
-        if (filters?.productName) filterBadges.push(`Product: ${filters.productName}`);
-        if (filters?.bankName) filterBadges.push(`Bank: ${filters.bankName}`);
+        const importerFilterText = formatFilterVal(filters?.importerName);
+        const exporterFilterText = formatFilterVal(filters?.exporterName);
+        const portFilterText = formatFilterVal(filters?.port);
+        const productFilterText = formatFilterVal(filters?.productName);
+        const bankFilterText = formatFilterVal(filters?.bankName);
+        if (importerFilterText) filterBadges.push(`Importer: ${importerFilterText}`);
+        if (exporterFilterText) filterBadges.push(`Exporter: ${exporterFilterText}`);
+        if (portFilterText) filterBadges.push(`Port: ${portFilterText}`);
+        if (productFilterText) filterBadges.push(`Product: ${productFilterText}`);
+        if (bankFilterText) filterBadges.push(`Bank: ${bankFilterText}`);
 
         if (filterBadges.length > 0) {
             rows.push(['Filters Applied:', filterBadges.join('  |  ')]);
