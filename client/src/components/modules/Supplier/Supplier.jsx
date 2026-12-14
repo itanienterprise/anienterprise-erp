@@ -171,11 +171,11 @@ const Supplier = ({
     const canAdd = hasPermission(currentUser, 'importerExporter', 'add');
     const canEdit = hasPermission(currentUser, 'importerExporter', 'edit');
     const canDelete = hasPermission(currentUser, 'importerExporter', 'delete');
-    const canManage = canAdd || canEdit;
     const cannotDelete = !canDelete;
     const [showForm, setShowForm] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [submitStatus, setSubmitStatus] = useState(null);
+    const [submitErrorMsg, setSubmitErrorMsg] = useState('');
     const [suppliers, setSuppliers] = useState([]);
     const [isLoading, setIsLoading] = useState(false);
     const [viewData, setViewData] = useState(null);
@@ -584,6 +584,11 @@ const Supplier = ({
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (editingId ? !canEdit : !canAdd) {
+            setSubmitErrorMsg(`Forbidden: You do not have permission to ${editingId ? 'edit' : 'add'} suppliers.`);
+            setSubmitStatus('error');
+            return;
+        }
 
         const selectedExporters = Array.isArray(formData.exporters) && formData.exporters.length > 0
             ? formData.exporters
@@ -602,6 +607,7 @@ const Supplier = ({
 
         setIsSubmitting(true);
         setSubmitStatus(null);
+        setSubmitErrorMsg('');
         try {
             // Optimistic update
             if (editingId) {
@@ -632,7 +638,9 @@ const Supplier = ({
             fetchSuppliers(true);
         } catch (error) {
             console.error('Error saving supplier:', error);
+            setSubmitErrorMsg(error.response?.data?.message || 'Failed to save supplier.');
             setSubmitStatus('error');
+            fetchSuppliers(true);
         } finally {
             setIsSubmitting(false);
         }
@@ -642,6 +650,7 @@ const Supplier = ({
         setFormData({ name: '', exporter: '', exporters: [], address: '', contactPerson: '', email: '', phone: '', status: 'Active' });
         setEditingId(null);
         setSubmitStatus(null);
+        setSubmitErrorMsg('');
         setExporterSearchQuery('');
     };
 
@@ -660,6 +669,8 @@ const Supplier = ({
             status: supplier.status || 'Active'
         });
         setEditingId(supplier._id);
+        setSubmitStatus(null);
+        setSubmitErrorMsg('');
         setShowForm(true);
     };
 
@@ -723,7 +734,7 @@ const Supplier = ({
 
                 {canAdd && (
                     <div className="w-full md:w-1/4 flex justify-center md:justify-end z-10 px-2 md:px-0">
-                        <button onClick={() => setShowForm(!showForm)} data-action="Create New Supplier" className="h-10 border border-transparent w-full md:w-auto px-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold rounded-xl shadow-lg shadow-blue-500/30 transition-all transform active:scale-95 flex items-center justify-center text-sm whitespace-nowrap">
+                        <button onClick={() => { if (showForm) { setShowForm(false); resetForm(); } else { resetForm(); setShowForm(true); } }} data-action="Create New Supplier" className="h-10 border border-transparent w-full md:w-auto px-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold rounded-xl shadow-lg shadow-blue-500/30 transition-all transform active:scale-95 flex items-center justify-center text-sm whitespace-nowrap">
                             <span className="mr-2 text-xl font-bold">+</span> Add New
                         </button>
                     </div>
@@ -875,8 +886,8 @@ const Supplier = ({
                             )}
                             {submitStatus === 'error' && (
                                 <p className="supplier-form-error">
-                                    <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
-                                    Failed to save supplier.
+                                    <svg className="w-5 h-5 mr-2 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                                    <span>{submitErrorMsg || 'Failed to save supplier.'}</span>
                                 </p>
                             )}
                             <div className="supplier-form-spacer"></div>
@@ -1033,7 +1044,7 @@ const Supplier = ({
                                                             <button onClick={() => setViewData(supplier)} data-action={`View Supplier (${supplier.name || ''})`} className="supplier-action-btn" title="View details">
                                                                 <EyeIcon className="w-5 h-5 text-gray-500 hover:text-blue-600 transition-colors" />
                                                             </button>
-                                                            {canManage && (
+                                                            {canEdit && (
                                                                 <button onClick={() => handleEdit(supplier)} data-action={`Edit Supplier (${supplier.name || ''})`} className="supplier-action-btn supplier-action-edit" title="Edit">
                                                                     <EditIcon className="w-4 h-4" />
                                                                 </button>
@@ -1161,7 +1172,7 @@ const Supplier = ({
                                                         >
                                                             <EyeIcon className="w-4 h-4" /> View
                                                         </button>
-                                                        {canManage && (
+                                                        {canEdit && (
                                                             <button
                                                                 onClick={(e) => { e.stopPropagation(); handleEdit(supplier); }}
                                                                 data-action={`Edit Supplier (${supplier.name || ''})`}

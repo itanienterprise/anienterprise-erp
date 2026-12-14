@@ -33,9 +33,7 @@ const Importer = ({
     const canAdd = hasPermission(currentUser, 'importerExporter', 'add');
     const canEdit = hasPermission(currentUser, 'importerExporter', 'edit');
     const canDelete = hasPermission(currentUser, 'importerExporter', 'delete');
-    const canManage = canAdd || canEdit;
     const cannotDelete = !canDelete;
-    const isBorderManager = (currentUser?.role || '').toLowerCase() === 'border manager';
     const [showForm, setShowForm] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [submitStatus, setSubmitStatus] = useState(null);
@@ -190,8 +188,9 @@ const Importer = ({
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        if (isBorderManager) {
-            alert('Forbidden: Border managers are not allowed to add or edit importers');
+        if (editingId ? !canEdit : !canAdd) {
+            setSubmitErrorMsg(`Forbidden: You do not have permission to ${editingId ? 'edit' : 'add'} importers.`);
+            setSubmitStatus('error');
             return;
         }
 
@@ -203,6 +202,7 @@ const Importer = ({
 
         setIsSubmitting(true);
         setSubmitStatus(null);
+        setSubmitErrorMsg('');
 
         try {
             // Optimistic update
@@ -236,6 +236,7 @@ const Importer = ({
             console.error('Error saving importer:', error);
             setSubmitErrorMsg(error.response?.data?.message || 'Failed to save importer.');
             setSubmitStatus('error');
+            fetchImporters(true);
         } finally {
             setIsSubmitting(false);
         }
@@ -273,6 +274,8 @@ const Importer = ({
             signature: importer.signature || ''
         });
         setEditingId(importer._id);
+        setSubmitStatus(null);
+        setSubmitErrorMsg('');
         setShowForm(true);
     };
 
@@ -370,7 +373,7 @@ const Importer = ({
 
                 {canAdd && (
                     <div className="w-full md:w-1/4 flex justify-center md:justify-end z-10 px-2 md:px-0">
-                        <button onClick={() => setShowForm(!showForm)} data-action="Create New Importer" className="w-full md:w-auto importer-add-btn whitespace-nowrap justify-center flex items-center">
+                        <button onClick={() => { if (showForm) { setShowForm(false); resetForm(); } else { resetForm(); setShowForm(true); } }} data-action="Create New Importer" className="w-full md:w-auto importer-add-btn whitespace-nowrap justify-center flex items-center">
                             <span className="importer-add-icon">+</span> Add New
                         </button>
                     </div>
@@ -644,7 +647,7 @@ const Importer = ({
                                                 <td className="importer-table-cell">
                                                     <div className="importer-table-actions">
                                                         <button onClick={(e) => { e.stopPropagation(); setViewData(importer); }} data-action={`View Importer (${importer.name || ''})`} title={`View Importer (${importer.name || ''})`} className="importer-action-btn hover:bg-gray-100 text-gray-400 hover:text-gray-600"><EyeIcon className="w-5 h-5" /></button>
-                                                        {canManage && (
+                                                        {canEdit && (
                                                             <button onClick={(e) => { e.stopPropagation(); handleEdit(importer); }} data-action={`Edit Importer (${importer.name || ''})`} title={`Edit Importer (${importer.name || ''})`} className="importer-action-btn importer-action-edit"><EditIcon className="w-5 h-5" /></button>
                                                         )}
                                                         {canDelete && (

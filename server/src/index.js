@@ -2246,7 +2246,7 @@ const resolveUserPermissions = async (role, customPermissions) => {
         const roleStr = (role || '').toString().toLowerCase().trim();
         const effRoleStr = (effectiveRole || '').toString().toLowerCase().trim();
         return d && (
-          (r._id.toString() === role) ||
+          (r._id.toString().toLowerCase() === roleStr) ||
           (d.name && (d.name.toLowerCase().trim() === roleStr || d.name.toLowerCase().trim() === effRoleStr))
         );
       } catch (e) {
@@ -2263,7 +2263,17 @@ const resolveUserPermissions = async (role, customPermissions) => {
     console.error('Error resolving role override:', e);
   }
 
-  const base = { ...roleDefaults, ...(roleOverridePermissions || {}) };
+  // Deep merge role override onto role defaults per module so missing sub-actions inherit defaults
+  const base = { ...roleDefaults };
+  if (roleOverridePermissions && typeof roleOverridePermissions === 'object') {
+    for (const modKey of Object.keys(roleOverridePermissions)) {
+      if (roleOverridePermissions[modKey] && typeof roleOverridePermissions[modKey] === 'object' && !Array.isArray(roleOverridePermissions[modKey])) {
+        base[modKey] = { ...(roleDefaults[modKey] || {}), ...roleOverridePermissions[modKey] };
+      } else {
+        base[modKey] = roleOverridePermissions[modKey];
+      }
+    }
+  }
 
   if (customPermissions && Object.keys(customPermissions).length > 0) {
     // Deep merge each module: ensure defaults and role overrides supply missing actions
@@ -2278,8 +2288,36 @@ const resolveUserPermissions = async (role, customPermissions) => {
     return merged;
   }
 
-  // No custom permissions — use role override merged with role defaults, else role defaults
-  return roleOverridePermissions ? { ...roleDefaults, ...roleOverridePermissions } : roleDefaults;
+  // No custom permissions — use role override deep-merged with role defaults, else role defaults
+  return base;
+};
+
+const findEmployeeRecordForSessionUser = async (user) => {
+  if (!user) return null;
+  const targetIds = new Set(
+    [user.username, user.employeeId]
+      .filter(Boolean)
+      .map(v => String(v).trim().toLowerCase())
+  );
+  if (targetIds.size === 0) return null;
+
+  try {
+    const employees = await Employee.find();
+    for (const emp of employees) {
+      try {
+        const decrypted = decryptRecordWithUnwrap(emp.data);
+        const empId = (decrypted?.employeeId || '').toString().trim().toLowerCase();
+        if (empId && targetIds.has(empId)) {
+          return { matchedEmployee: emp, decryptedEmp: decrypted };
+        }
+      } catch (e) {
+        // Skip unreadable employee record
+      }
+    }
+  } catch (e) {
+    console.error('Error loading employee record for session user:', e);
+  }
+  return null;
 };
 
 const verifyPermission = (moduleName, action = 'view') => {
@@ -2287,13 +2325,37 @@ const verifyPermission = (moduleName, action = 'view') => {
     const user = req.session.user;
     if (!user) return res.status(401).json({ message: 'Unauthorized' });
 
-    // 1. Comprehensive Admin check (handles admin, superadmin, incharge, administrator, admin role IDs, and backup/log privileges)
-    const isAdmin = await isUserAdmin(user);
-    if (isAdmin) {
+    // Fast-path built-in admin accounts
+    const usernameLower = (user.username || '').toLowerCase().trim();
+    if (usernameLower === 'admin' || usernameLower === 'superadmin') {
       return next();
     }
 
-    const resolvedPerms = await resolveUserPermissions(user.role, user.permissions);
+    // Load live role & raw custom permissions from Employee DB so grants/revocations
+    // made in System Access or Role Creation take effect immediately (avoiding stale
+    // session caches or concurrent session-save overwrites).
+    let effectiveRole = user.role;
+    let effectiveCustomPerms = user.permissions;
+
+    const empMatch = await findEmployeeRecordForSessionUser(user);
+    if (empMatch && empMatch.decryptedEmp) {
+      effectiveRole = empMatch.decryptedEmp.role || user.role;
+      effectiveCustomPerms = empMatch.decryptedEmp.permissions || null;
+    }
+
+    const resolvedPerms = await resolveUserPermissions(effectiveRole, effectiveCustomPerms);
+
+    // Keep session user synchronized with live DB role & permissions
+    if (empMatch && empMatch.decryptedEmp) {
+      req.session.user.role = await resolveRoleToDisplay(effectiveRole);
+      req.session.user.permissions = resolvedPerms;
+    }
+
+    // 1. Comprehensive Admin check (handles admin, superadmin, incharge, administrator, admin role IDs, and backup/log privileges)
+    const isAdmin = await isUserAdmin({ ...user, role: effectiveRole, permissions: resolvedPerms });
+    if (isAdmin) {
+      return next();
+    }
 
     if (resolvedPerms && resolvedPerms[moduleName] && resolvedPerms[moduleName][action]) {
       return next();
@@ -8415,38 +8477,30 @@ const buildUserLoginContext = async (user) => {
   let userEmployeeId = username === 'admin' ? 'ADMIN-001' : username;
   let userEmail = normalizeEmail(user.email || '');
 
+  let matchedEmployeeRole = null;
   if (username === 'admin') {
     userDesignation = user.designation || 'System Administrator';
     userDepartment = user.department || 'Management';
     if (user.name) displayName = user.name;
   } else {
-    const employees = await Employee.find();
+    const empMatch = await findEmployeeRecordForSessionUser({ username });
     let isInactive = false;
-    for (const emp of employees) {
-      try {
-        let decrypted = decryptData(emp.data);
-        if (decrypted && decrypted.data && typeof decrypted.data === 'string' && !decrypted.employeeId) {
-          try { decrypted = decryptData(decrypted.data); } catch (e) { }
+    if (empMatch && empMatch.decryptedEmp) {
+      const decrypted = empMatch.decryptedEmp;
+      displayName = decrypted.name || displayName;
+      permissions = decrypted.permissions || null;
+      matchedEmployeeRole = decrypted.role || null;
+      userDesignation = decrypted.designation || '';
+      userDepartment = decrypted.department || '';
+      userEmployeeId = decrypted.employeeId || username;
+      if (isValidEmail(decrypted.email)) {
+        userEmail = normalizeEmail(decrypted.email);
+        if (normalizeEmail(user.email || '') !== userEmail) {
+          User.updateOne({ _id: user._id }, { $set: { email: userEmail } }).catch(() => { });
         }
-        if (decrypted && decrypted.employeeId === username) {
-          displayName = decrypted.name || displayName;
-          permissions = decrypted.permissions || null;
-          userDesignation = decrypted.designation || '';
-          userDepartment = decrypted.department || '';
-          userEmployeeId = decrypted.employeeId || username;
-          if (isValidEmail(decrypted.email)) {
-            userEmail = normalizeEmail(decrypted.email);
-            if (normalizeEmail(user.email || '') !== userEmail) {
-              User.updateOne({ _id: user._id }, { $set: { email: userEmail } }).catch(() => { });
-            }
-          }
-          if (decrypted.status === 'Inactive') {
-            isInactive = true;
-          }
-          break;
-        }
-      } catch (e) {
-        console.error('Error decrypting employee data during login:', e);
+      }
+      if (decrypted.status === 'Inactive') {
+        isInactive = true;
       }
     }
     if (isInactive) {
@@ -8458,7 +8512,8 @@ const buildUserLoginContext = async (user) => {
     }
   }
 
-  const displayRole = await resolveRoleToDisplay(user.role);
+  const effectiveRoleForLogin = matchedEmployeeRole || user.role;
+  const displayRole = await resolveRoleToDisplay(effectiveRoleForLogin);
   if ((displayRole || '').toLowerCase() === 'general staff') {
     return {
       blocked: true,
@@ -8467,7 +8522,7 @@ const buildUserLoginContext = async (user) => {
     };
   }
 
-  const resolvedPerms = username === 'admin' ? null : await resolveUserPermissions(user.role, permissions);
+  const resolvedPerms = username === 'admin' ? null : await resolveUserPermissions(effectiveRoleForLogin, permissions);
 
   return {
     blocked: false,
@@ -8784,25 +8839,10 @@ apiRouter.get('/api/auth/check', async (req, res) => {
         });
       }
 
-      // Fetch all employees and find matching username (since employeeId is encrypted in data)
-      const employees = await Employee.find();
-      let matchedEmployee = null;
-      let decryptedEmp = null;
-      for (const emp of employees) {
-        try {
-          let decrypted = decryptData(emp.data);
-          if (decrypted && decrypted.data && typeof decrypted.data === 'string' && !decrypted.employeeId) {
-            try { decrypted = decryptData(decrypted.data); } catch (e) { }
-          }
-          if (decrypted && decrypted.employeeId === req.session.user.username) {
-            matchedEmployee = emp;
-            decryptedEmp = decrypted;
-            break;
-          }
-        } catch (e) {
-          console.error('Error decrypting employee in session check:', e);
-        }
-      }
+      // Match employee record case-insensitively (since employeeId is encrypted in data)
+      const empMatch = await findEmployeeRecordForSessionUser(req.session.user);
+      const matchedEmployee = empMatch?.matchedEmployee || null;
+      const decryptedEmp = empMatch?.decryptedEmp || null;
 
       // If employee is deactivated, destroy session
       if (matchedEmployee && decryptedEmp && decryptedEmp.status === 'Inactive') {

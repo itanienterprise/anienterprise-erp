@@ -169,12 +169,11 @@ const Exporter = ({
     const canAdd = hasPermission(currentUser, 'importerExporter', 'add');
     const canEdit = hasPermission(currentUser, 'importerExporter', 'edit');
     const canDelete = hasPermission(currentUser, 'importerExporter', 'delete');
-    const canManage = canAdd || canEdit;
     const cannotDelete = !canDelete;
-    const isBorderManager = (currentUser?.role || '').toLowerCase() === 'border manager';
     const [showForm, setShowForm] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [submitStatus, setSubmitStatus] = useState(null);
+    const [submitErrorMsg, setSubmitErrorMsg] = useState('');
     const [exporters, setExporters] = useState([]);
     const [isLoading, setIsLoading] = useState(false);
     const [viewData, setViewData] = useState(null);
@@ -503,8 +502,14 @@ const Exporter = ({
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (editingId ? !canEdit : !canAdd) {
+            setSubmitErrorMsg(`Forbidden: You do not have permission to ${editingId ? 'edit' : 'add'} exporters.`);
+            setSubmitStatus('error');
+            return;
+        }
         setIsSubmitting(true);
         setSubmitStatus(null);
+        setSubmitErrorMsg('');
         try {
             // Optimistic update
             if (editingId) {
@@ -535,7 +540,9 @@ const Exporter = ({
             fetchExporters(true);
         } catch (error) {
             console.error('Error saving exporter:', error);
+            setSubmitErrorMsg(error.response?.data?.message || 'Failed to save exporter.');
             setSubmitStatus('error');
+            fetchExporters(true);
         } finally {
             setIsSubmitting(false);
         }
@@ -561,6 +568,7 @@ const Exporter = ({
         });
         setEditingId(null);
         setSubmitStatus(null);
+        setSubmitErrorMsg('');
     };
 
     const handleEdit = (exporter) => {
@@ -582,6 +590,8 @@ const Exporter = ({
             signature: exporter.signature || ''
         });
         setEditingId(exporter._id);
+        setSubmitStatus(null);
+        setSubmitErrorMsg('');
         setShowForm(true);
     };
 
@@ -767,7 +777,7 @@ const Exporter = ({
 
                 {canAdd && (
                     <div className="w-full md:w-1/4 flex justify-end z-10">
-                        <button onClick={() => setShowForm(!showForm)} data-action="Create New Exporter" className="h-10 border border-transparent w-full md:w-auto px-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold rounded-xl shadow-lg shadow-blue-500/30 transition-all transform active:scale-95 flex items-center justify-center text-sm whitespace-nowrap">
+                        <button onClick={() => { if (showForm) { setShowForm(false); resetForm(); } else { resetForm(); setShowForm(true); } }} data-action="Create New Exporter" className="h-10 border border-transparent w-full md:w-auto px-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold rounded-xl shadow-lg shadow-blue-500/30 transition-all transform active:scale-95 flex items-center justify-center text-sm whitespace-nowrap">
                             <span className="mr-2 text-xl font-bold">+</span> Add New
                         </button>
                     </div>
@@ -874,8 +884,8 @@ const Exporter = ({
                             )}
                             {submitStatus === 'error' && (
                                 <p className="exporter-form-error">
-                                    <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
-                                    Failed to save exporter.
+                                    <svg className="w-5 h-5 mr-2 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                                    <span>{submitErrorMsg || 'Failed to save exporter.'}</span>
                                 </p>
                             )}
                             <div className="exporter-form-spacer"></div>
@@ -960,7 +970,7 @@ const Exporter = ({
                                                 <td className="exporter-table-cell">
                                                     <div className="exporter-table-actions">
                                                         <button onClick={(e) => { e.stopPropagation(); setViewData(exporter); }} data-action={`View Exporter (${exporter.name || ''})`} title={`View Exporter (${exporter.name || ''})`} className="exporter-action-btn hover:bg-gray-100 text-gray-400 hover:text-gray-600"><EyeIcon className="w-5 h-5" /></button>
-                                                        {canManage && (
+                                                        {canEdit && (
                                                             <button onClick={(e) => { e.stopPropagation(); handleEdit(exporter); }} data-action={`Edit Exporter (${exporter.name || ''})`} title={`Edit Exporter (${exporter.name || ''})`} className="exporter-action-btn exporter-action-edit"><EditIcon className="w-5 h-5" /></button>
                                                         )}
                                                         {canDelete && (

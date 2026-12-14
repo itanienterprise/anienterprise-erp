@@ -2807,6 +2807,32 @@ function App() {
         console.warn('Error syncing notifications in handleDataUpdate:', err);
       }
 
+      // Immediately refresh current user's live permissions when admin updates employee access or role templates
+      try {
+        if (module === 'employees' || module === 'employee' || module === 'metadata') {
+          axios.get(`${API_BASE_URL}/api/auth/check`).then((response) => {
+            if (response.data?.authenticated && response.data?.user) {
+              setCurrentUser(prev => {
+                const fresh = response.data.user;
+                if (
+                  JSON.stringify(prev?.permissions) !== JSON.stringify(fresh?.permissions) ||
+                  prev?.role !== fresh?.role ||
+                  prev?.status !== fresh?.status
+                ) {
+                  const safeFresh = sanitizeUserForStorage(fresh);
+                  safeStorage.setItem(localStorage, 'currentUser', JSON.stringify(safeFresh));
+                  safeStorage.setItem(sessionStorage, 'currentUser', JSON.stringify(safeFresh));
+                  return fresh;
+                }
+                return prev;
+              });
+            }
+          }).catch(() => { });
+        }
+      } catch (err) {
+        console.warn('Error syncing permissions in handleDataUpdate:', err);
+      }
+
       // Real-time badge update
       try {
         if (typeof fetchPendingEntries === 'function') fetchPendingEntries();

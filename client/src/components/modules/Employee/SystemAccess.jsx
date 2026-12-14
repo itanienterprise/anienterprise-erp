@@ -121,15 +121,26 @@ const SystemAccess = ({ currentUser, setCurrentUser }) => {
         setRole(emp.role || 'General Staff');
         setStatus(emp.status || 'Active');
 
-        // Merge role defaults with stored custom permissions.
-        // This ensures newly-added modules get their role-default values
-        // even if the stored permissions object pre-dates those modules.
-        const roleDefaults = getDefaultPermissionsForRole(emp.role || 'General Staff');
+        // Merge role defaults -> role-level overrides (from Role Creation) -> stored custom permissions.
+        // This ensures newly-added modules and Role Creation templates are preserved accurately.
+        const empRoleName = emp.role || 'General Staff';
+        const roleDefaults = getDefaultPermissionsForRole(empRoleName);
+        const roleOverride = customRoles.find(
+            cr => (cr.name || '').toLowerCase().trim() === empRoleName.toLowerCase().trim()
+        );
         let merged = { ...roleDefaults };
+        if (roleOverride?.permissions && Object.keys(roleOverride.permissions).length > 0) {
+            Object.keys(roleOverride.permissions).forEach(modKey => {
+                merged[modKey] = {
+                    ...(merged[modKey] || {}),
+                    ...roleOverride.permissions[modKey]
+                };
+            });
+        }
         if (emp.permissions && Object.keys(emp.permissions).length > 0) {
             Object.keys(emp.permissions).forEach(modKey => {
                 merged[modKey] = {
-                    ...(roleDefaults[modKey] || {}),
+                    ...(merged[modKey] || {}),
                     ...emp.permissions[modKey]
                 };
             });
