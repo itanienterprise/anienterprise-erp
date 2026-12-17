@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import {
     FunnelIcon, XIcon, ChevronDownIcon, EditIcon, TrashIcon, SearchIcon, PlusIcon, EyeIcon, PDFIcon, FileTextIcon, DocxIcon, CheckIcon, SaveIcon
 } from '../../Icons';
-import { generatePIPDF } from '../../../utils/pipdfgenerator';
+import { generatePIPDF, mergeRevisionIndHsCode } from '../../../utils/pipdfgenerator';
 import { generatePI2PDF } from '../../../utils/pi2pdfgenerator';
 import { generateBankApplicationPDF, calculateAmendmentIncreaseValues } from '../../../utils/islbankApplicationGenerator';
 import { generateBankApplicationDocx } from '../../../utils/docxApplicationGenerator';
@@ -350,6 +350,7 @@ const PiHistoryExplorerModal = React.memo(({
     ipRecords = [],
     exporters = [],
     importers = [],
+    products = [],
     canManage = false,
     canDeleteRevision = false,
     handleEdit,
@@ -429,6 +430,10 @@ const PiHistoryExplorerModal = React.memo(({
     const handlePrintCurrentPIPDF = () => {
         const origRev = timeline.find(t => t.isOriginal || t.reviseNo === 'Original PI') || timeline[0] || viewHistoryRecord;
         const prevRev = activeHistoryIndex > 0 ? timeline[activeHistoryIndex - 1] : origRev;
+        const rawProductsList = activeRevision.productsList && activeRevision.productsList.length > 0
+            ? activeRevision.productsList
+            : (viewHistoryRecord.productsList || []);
+        const mergedProductsList = mergeRevisionIndHsCode(rawProductsList, viewHistoryRecord, products);
 
         const enriched = {
             ...viewHistoryRecord,
@@ -451,6 +456,8 @@ const PiHistoryExplorerModal = React.memo(({
             amendmentType: activeRevision.amendmentType || (activeRevision.reviseNo !== 'Original PI' ? 'Increase of L/C Value and Quantity' : ''),
             extendedShipmentDate: activeRevision.extendedShipmentDate || activeRevision.latestShipmentDate || '',
             extendedExpiryDate: activeRevision.extendedExpiryDate || activeRevision.expiryDate || '',
+            productsList: mergedProductsList,
+            showIndHsCode: mergedProductsList.some(p => p.showIndHsCode === true),
             isTenPercent: !!activeRevision.isTenPercent,
             ipRecords: ipRecords || []
         };
@@ -548,9 +555,10 @@ const PiHistoryExplorerModal = React.memo(({
             setActiveDropdown(null);
             setHighlightedIndex(-1);
 
-            const initialProducts = (activeRevision.productsList && activeRevision.productsList.length > 0)
+            const rawInitialProducts = (activeRevision.productsList && activeRevision.productsList.length > 0)
                 ? activeRevision.productsList
                 : (getPiProductsList ? getPiProductsList(viewHistoryRecord) : []);
+            const initialProducts = mergeRevisionIndHsCode(rawInitialProducts, viewHistoryRecord, products);
             const ipNumbers = activeRevision.ipNumbers || [];
             const mappedProducts = initialProducts.map(prod => {
                 if (prod._fromIp) return prod;
@@ -576,6 +584,7 @@ const PiHistoryExplorerModal = React.memo(({
                 certification: activeRevision.certification && activeRevision.certification !== 'N/A (Historical)' ? activeRevision.certification : '',
                 packingType: activeRevision.packingType && activeRevision.packingType !== 'N/A (Historical)' ? activeRevision.packingType : '',
                 productsList: list,
+                showIndHsCode: viewHistoryRecord.showIndHsCode === true || list.some(p => p.showIndHsCode === true),
                 grandTotal: grandTotal || (activeRevision.grandTotal !== 'N/A' ? activeRevision.grandTotal : 0),
                 grandTotalQuantity: grandTotalQuantity || (activeRevision.grandTotalQuantity !== 'N/A' ? activeRevision.grandTotalQuantity : 0),
                 remarks: activeRevision.remarks && activeRevision.remarks !== 'Historical original values were not captured prior to first revision.' ? activeRevision.remarks : '',
@@ -2642,6 +2651,7 @@ function PI({
             const updated = {
                 ...prev,
                 productsList: list,
+                showIndHsCode: list.some(item => item.showIndHsCode === true),
                 grandTotal: grandTotalVal > 0 ? grandTotalVal.toFixed(2) : '',
                 grandTotalQuantity: grandTotalQuantityVal > 0 ? grandTotalQuantityVal.toFixed(2) : ''
             };
@@ -2654,7 +2664,6 @@ function PI({
                 updated.amount = list[0].amount || '';
                 updated.freight = list[0].freight || '';
                 updated.totalFreight = list[0].totalFreight || '';
-                updated.showIndHsCode = list[0].showIndHsCode === true;
             }
 
             return updated;
@@ -2702,6 +2711,7 @@ function PI({
             const updated = {
                 ...prev,
                 productsList: list,
+                showIndHsCode: list.some(item => item.showIndHsCode === true),
                 grandTotal: grandTotalVal > 0 ? grandTotalVal.toFixed(2) : '',
                 grandTotalQuantity: grandTotalQuantityVal > 0 ? grandTotalQuantityVal.toFixed(2) : ''
             };
@@ -3297,12 +3307,47 @@ function PI({
         const marginNumForMtdr = parseFloat(formData.bankMargin);
         const mtdrCalculated = !isNaN(marginNumForMtdr) ? Math.max(0, +(100 - marginNumForMtdr).toFixed(2)) : 100;
 
+        const normalizedProductsList = (formData.productsList || []).map(p => {
+            const pNameNorm = String(p?.productName || '').trim().toLowerCase();
+            let hsCodeInd = p?.hsCodeInd || '';
+            if (!hsCodeInd && pNameNorm && Array.isArray(products) && products.length > 0) {
+                const matchedMaster = products.find(mp =>
+                    String(mp?.ipName || '').trim().toLowerCase() === pNameNorm ||
+                    String(mp?.name || '').trim().toLowerCase() === pNameNorm
+                );
+                if (matchedMaster?.hsCodeInd) hsCodeInd = matchedMaster.hsCodeInd;
+            }
+            return {
+                ...p,
+                hsCodeInd,
+                showIndHsCode: p?.showIndHsCode === true
+            };
+        });
+        const anyIndHsEnabled = normalizedProductsList.some(p => p.showIndHsCode === true);
+        const syncedRevisions = Array.isArray(formData.revisions) && formData.revisions.length > 0
+            ? formData.revisions.map(rev => {
+                if (!Array.isArray(rev?.productsList) || rev.productsList.length === 0) return rev;
+                const syncedRevProducts = mergeRevisionIndHsCode(
+                    rev.productsList,
+                    { productsList: normalizedProductsList, showIndHsCode: anyIndHsEnabled },
+                    products
+                );
+                return {
+                    ...rev,
+                    productsList: syncedRevProducts,
+                    showIndHsCode: syncedRevProducts.some(p => p.showIndHsCode === true)
+                };
+            })
+            : formData.revisions;
+
         const submissionData = {
             ...formData,
+            productsList: normalizedProductsList,
+            revisions: syncedRevisions,
             mtdrValue: formData.mtdr ? mtdrCalculated : '',
             piNumbers: finalPiNumbers,
             piNumber: finalPiNumbers.join(', '),
-            showIndHsCode: formData.showIndHsCode !== undefined ? formData.showIndHsCode === true : (formData.productsList?.[0]?.showIndHsCode === true),
+            showIndHsCode: anyIndHsEnabled,
             grandTotal: calculatedGrandTotal > 0 ? calculatedGrandTotal.toFixed(2) : '',
             grandTotalQuantity: calculatedGrandTotalQuantity > 0 ? calculatedGrandTotalQuantity.toFixed(2) : '',
             entryBy: editingId ? (formData.entryBy || currentUser?.username || currentUser?.id || currentUser?.employeeId || '') : (currentUser?.username || currentUser?.id || currentUser?.employeeId || ''),
@@ -3604,6 +3649,7 @@ function PI({
             : [{
                 productName: record.productName || '',
                 hsCode: record.hsCode || '',
+                hsCodeInd: record.hsCodeInd || '',
                 quantity: record.quantity || '',
                 rate: record.rate || '',
                 amount: record.amount || '',
@@ -3637,6 +3683,7 @@ function PI({
             totalFreight: record.totalFreight || '',
             grandTotal: record.grandTotal || '',
             grandTotalQuantity: record.grandTotalQuantity || '',
+            showIndHsCode: loadedList.some(p => p.showIndHsCode === true),
             productsList: loadedList,
             port: record.port || '',
             placeOfReceipt: record.placeOfReceipt || '',
@@ -3752,6 +3799,7 @@ function PI({
         return [{
             productName: pi.productName || '',
             hsCode: pi.hsCode || '',
+            hsCodeInd: pi.hsCodeInd || '',
             quantity: pi.quantity || '',
             rate: pi.rate || '',
             amount: pi.amount || '',
@@ -4143,7 +4191,7 @@ function PI({
 
         let sourceProducts = [];
         if (activeVersion.productsList && activeVersion.productsList.length > 0) {
-            sourceProducts = activeVersion.productsList;
+            sourceProducts = mergeRevisionIndHsCode(activeVersion.productsList, pi, products);
         } else if (revisionNo === 'Original PI') {
             sourceProducts = getPiProductsList(pi);
         }
@@ -4288,7 +4336,7 @@ function PI({
             grandTotal: calculatedGrandTotal > 0 ? calculatedGrandTotal.toFixed(2) : '',
             grandTotalQuantity: calculatedGrandTotalQty > 0 ? calculatedGrandTotalQty.toFixed(2) : ''
         });
-    }, [getHistoryTimeline]);
+    }, [getHistoryTimeline, products]);
 
     const handleSwitchTenPercentRevision = (revNo) => {
         if (!selectedPiForTenPercent) return;
@@ -4452,9 +4500,15 @@ function PI({
             showToast('Please select a PI first.', 'error');
             return;
         }
+        const rawProductsList = tenPercentFormData.productsList && tenPercentFormData.productsList.length > 0
+            ? tenPercentFormData.productsList
+            : (selectedPiForTenPercent.productsList || []);
+        const mergedProductsList = mergeRevisionIndHsCode(rawProductsList, selectedPiForTenPercent, products);
         const enriched = {
             ...selectedPiForTenPercent,
             ...tenPercentFormData,
+            productsList: mergedProductsList,
+            showIndHsCode: mergedProductsList.some(p => p.showIndHsCode === true),
             piNumber: tenPercentFormData.piNumber || selectedPiForTenPercent.piNumber,
             isTenPercent: true
         };
@@ -4595,6 +4649,7 @@ function PI({
             certification: pi.certification || '',
             packingType: pi.packingType || '',
             productsList: list,
+            showIndHsCode: pi.showIndHsCode === true || list.some(p => p.showIndHsCode === true),
             grandTotal,
             grandTotalQuantity,
             remarks: '',
@@ -4648,7 +4703,11 @@ function PI({
                 );
 
                 if (!productExists) {
-                    const product = products.find(p => (p.ipName || p.name) === ip.productName);
+                    const targetIpProd = String(ip.productName || '').trim().toLowerCase();
+                    const product = products.find(p =>
+                        String(p.ipName || '').trim().toLowerCase() === targetIpProd ||
+                        String(p.name || '').trim().toLowerCase() === targetIpProd
+                    );
                     const hCode = product ? (product.hsCode || '') : '';
                     const hCodeInd = product ? (product.hsCodeInd || '') : '';
 
@@ -4661,7 +4720,7 @@ function PI({
                         amount: '',
                         freight: '',
                         totalFreight: '',
-                        showIndHsCode: prev.showIndHsCode === true,
+                        showIndHsCode: prev.showIndHsCode === true || updatedProductsList.some(p => p.showIndHsCode === true),
                         _fromIp: value
                     };
 
@@ -4804,6 +4863,10 @@ function PI({
             const latestRev = actualRevs[actualRevs.length - 1];
             const origRev = revisions.find(r => r.isOriginal || r.reviseNo === 'Original PI') || revisions[0] || record;
             const prevRev = actualRevs.length > 1 ? actualRevs[actualRevs.length - 2] : origRev;
+            const rawRevProducts = latestRev.productsList && latestRev.productsList.length > 0
+                ? latestRev.productsList
+                : (record.productsList || []);
+            const mergedRevProducts = mergeRevisionIndHsCode(rawRevProducts, record, products);
 
             enriched = {
                 ...record,
@@ -4826,7 +4889,8 @@ function PI({
                 amendmentType: latestRev.amendmentType || record.amendmentType || 'Increase of L/C Value and Quantity',
                 extendedShipmentDate: latestRev.extendedShipmentDate || record.extendedShipmentDate || '',
                 extendedExpiryDate: latestRev.extendedExpiryDate || record.extendedExpiryDate || '',
-                productsList: latestRev.productsList && latestRev.productsList.length > 0 ? latestRev.productsList : (record.productsList || []),
+                productsList: mergedRevProducts,
+                showIndHsCode: mergedRevProducts.some(p => p.showIndHsCode === true),
                 ipNumbers: latestRev.ipNumbers || record.ipNumbers || [],
                 grandTotal: latestRev.grandTotal !== undefined && latestRev.grandTotal !== '' ? latestRev.grandTotal : record.grandTotal,
                 grandTotalQuantity: latestRev.grandTotalQuantity !== undefined && latestRev.grandTotalQuantity !== '' ? latestRev.grandTotalQuantity : record.grandTotalQuantity,
@@ -4835,8 +4899,15 @@ function PI({
                 ipRecords: ipRecords || record.ipRecords || []
             };
         } else {
+            const mergedMainProducts = Array.isArray(record.productsList) && record.productsList.length > 0
+                ? mergeRevisionIndHsCode(record.productsList, record, products)
+                : record.productsList;
             enriched = {
                 ...record,
+                ...(Array.isArray(mergedMainProducts) ? {
+                    productsList: mergedMainProducts,
+                    showIndHsCode: mergedMainProducts.some(p => p.showIndHsCode === true)
+                } : {}),
                 piNumber: record.piNumber,
                 originalPiNumber: record.piNumber,
                 linkedLc,
@@ -4871,7 +4942,7 @@ function PI({
         }
 
         return enriched;
-    }, [lcRecords, exporters, importers, banks, ipRecords]);
+    }, [lcRecords, exporters, importers, banks, ipRecords, products]);
 
     const handleReviseSubmit = async (e) => {
         e.preventDefault();
@@ -5034,6 +5105,7 @@ function PI({
                 ? String(parseFloat(reviseFormData.increaseQuantity).toFixed(2))
                 : String(calcIncreases.increaseQty.toFixed(2));
 
+            const revShowIndHsCode = (reviseFormData.productsList || []).some(p => p.showIndHsCode === true);
             const newRevision = {
                 reviseNo: reviseFormData.reviseNo,
                 reviseDate: reviseFormData.reviseDate,
@@ -5045,6 +5117,7 @@ function PI({
                 certification: reviseFormData.certification,
                 packingType: reviseFormData.packingType || '',
                 productsList: reviseFormData.productsList,
+                showIndHsCode: revShowIndHsCode,
                 grandTotal: reviseFormData.grandTotal,
                 grandTotalQuantity: reviseFormData.grandTotalQuantity,
                 remarks: reviseFormData.remarks,
@@ -5107,6 +5180,7 @@ function PI({
                     certification: reviseFormData.certification,
                     packingType: reviseFormData.packingType || '',
                     productsList: reviseFormData.productsList,
+                    showIndHsCode: revShowIndHsCode,
                     grandTotal: reviseFormData.grandTotal,
                     grandTotalQuantity: reviseFormData.grandTotalQuantity,
                     remarks: reviseFormData.remarks,
@@ -9295,6 +9369,7 @@ function PI({
                     ipRecords={ipRecords}
                     exporters={exporters}
                     importers={importers}
+                    products={products}
                     canManage={canManage}
                     canDeleteRevision={canDeleteRevision}
                     handleEdit={handleEdit}

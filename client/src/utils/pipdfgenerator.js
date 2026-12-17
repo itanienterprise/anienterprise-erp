@@ -110,6 +110,50 @@ const parseBuyerOrder = (str, fallbackDate) => {
     return { prefixTitle, orderNoPart, datePart, validityNote };
 };
 
+const normalizeProductName = (name) => String(name || '').trim().toLowerCase();
+
+export const mergeRevisionIndHsCode = (revProducts, mainRecord, masterProducts = []) => {
+    if (!Array.isArray(revProducts)) return [];
+    const mainProducts = Array.isArray(mainRecord?.productsList) ? mainRecord.productsList : [];
+
+    return revProducts.map((prod, idx) => {
+        const prodNameNorm = normalizeProductName(prod?.productName);
+
+        let mainProd = null;
+        if (mainProducts[idx] && (!prodNameNorm || normalizeProductName(mainProducts[idx].productName) === prodNameNorm)) {
+            mainProd = mainProducts[idx];
+        } else if (prodNameNorm) {
+            mainProd = mainProducts.find(mp => normalizeProductName(mp?.productName) === prodNameNorm) || null;
+        }
+
+        let showIndHsCode;
+        if (mainProd && typeof mainProd.showIndHsCode === 'boolean') {
+            showIndHsCode = mainProd.showIndHsCode;
+        } else if (typeof prod?.showIndHsCode === 'boolean') {
+            showIndHsCode = prod.showIndHsCode;
+        } else {
+            showIndHsCode = mainRecord?.showIndHsCode === true;
+        }
+
+        let hsCodeInd = mainProd?.hsCodeInd || prod?.hsCodeInd || (revProducts.length === 1 ? mainRecord?.hsCodeInd : '') || '';
+        if (!hsCodeInd && prodNameNorm && Array.isArray(masterProducts) && masterProducts.length > 0) {
+            const matchedMaster = masterProducts.find(p =>
+                normalizeProductName(p?.ipName) === prodNameNorm ||
+                normalizeProductName(p?.name) === prodNameNorm
+            );
+            if (matchedMaster?.hsCodeInd) {
+                hsCodeInd = matchedMaster.hsCodeInd;
+            }
+        }
+
+        return {
+            ...prod,
+            hsCodeInd,
+            showIndHsCode
+        };
+    });
+};
+
 export const generatePIPDF = (record) => {
     const doc = new jsPDF('p', 'mm', 'a4');
     const pageWidth = doc.internal.pageSize.getWidth();
@@ -143,6 +187,8 @@ export const generatePIPDF = (record) => {
         : [{
             productName: record.productName || '',
             hsCode: record.hsCode || '',
+            hsCodeInd: record.hsCodeInd || '',
+            showIndHsCode: record.showIndHsCode === true,
             quantity: record.quantity || '',
             rate: record.rate || '',
             amount: record.amount || '',
@@ -792,7 +838,7 @@ export const generatePIPDF = (record) => {
                 // 3. HS Code — dynamic bold, centered
                 doc.setFont("helvetica", "bold");
                 doc.setFontSize(hsCodeSize);
-                const isIndHsEnabled = prod.showIndHsCode === true && record.showIndHsCode !== false;
+                const isIndHsEnabled = prod.showIndHsCode === true;
                 if (prod.hsCodeInd && isIndHsEnabled) {
                     // Show both BD and IND HS codes
                     const bdHsLine = `H.S. CODE NO.${prod.hsCode || ''} (BD)`;

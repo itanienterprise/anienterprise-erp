@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import {
     XIcon, EyeIcon, PDFIcon, FileTextIcon, DocxIcon
 } from '../../Icons';
-import { generatePIPDF } from '../../../utils/pipdfgenerator';
+import { generatePIPDF, mergeRevisionIndHsCode } from '../../../utils/pipdfgenerator';
 import { generatePI2PDF } from '../../../utils/pi2pdfgenerator';
 import { generateBankApplicationPDF, calculateAmendmentIncreaseValues } from '../../../utils/islbankApplicationGenerator';
 import { generateBankApplicationDocx } from '../../../utils/docxApplicationGenerator';
@@ -75,6 +75,7 @@ export const PIDetailsModal = ({
             return [{
                 productName: pi.productName || '',
                 hsCode: pi.hsCode || '',
+                hsCodeInd: pi.hsCodeInd || '',
                 quantity: pi.quantity || '',
                 rate: pi.rate || '',
                 amount: pi.amount || '',
@@ -249,6 +250,10 @@ export const PIDetailsModal = ({
     const handlePrintPDF = () => {
         const origRev = timeline.find(t => t.isOriginal || t.reviseNo === 'Original PI') || timeline[0] || resolvedPi;
         const prevRev = activeHistoryIndex > 0 ? timeline[activeHistoryIndex - 1] : origRev;
+        const rawProductsList = activeRevision.productsList && activeRevision.productsList.length > 0
+            ? activeRevision.productsList
+            : (resolvedPi.productsList || []);
+        const mergedProductsList = mergeRevisionIndHsCode(rawProductsList, resolvedPi);
 
         const enriched = {
             ...resolvedPi,
@@ -271,6 +276,8 @@ export const PIDetailsModal = ({
             amendmentType: activeRevision.amendmentType || (activeRevision.reviseNo !== 'Original PI' ? 'Increase of L/C Value and Quantity' : ''),
             extendedShipmentDate: activeRevision.extendedShipmentDate || activeRevision.latestShipmentDate || '',
             extendedExpiryDate: activeRevision.extendedExpiryDate || activeRevision.expiryDate || '',
+            productsList: mergedProductsList,
+            showIndHsCode: mergedProductsList.some(p => p.showIndHsCode === true),
             isTenPercent: !!activeRevision.isTenPercent,
             ipRecords: ipRecords || []
         };
