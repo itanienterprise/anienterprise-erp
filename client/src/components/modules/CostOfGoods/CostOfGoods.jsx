@@ -15,6 +15,18 @@ import { generateCostOfGoodsReportExcel } from '../../../utils/excelGenerator';
 import ReportFormatModal from '../../shared/ReportFormatModal';
 import { ViewDetailsModal } from '../LCManagement/LCManagement';
 
+const normalizeLcKey = (val) => String(val || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+const normalizeInvoiceKey = (val) => String(val || '').trim().toLowerCase();
+const isPurchaseReceiveStock = (item) => {
+    if (!item) return false;
+    if (item.purchaseReceiveId) return true;
+    if (item.requestedBy === 'PurchaseReceive' || item.requestedByUsername === 'PurchaseReceive') return true;
+    if (item.isPurchase) return true;
+    const lc = (item.lcNo || '').trim().toUpperCase();
+    if (lc.startsWith('PUR-') || lc === 'PURCHASE') return true;
+    return false;
+};
+
 const CostOfGoods = ({
     currentUser,
     isSelectionMode,
@@ -255,6 +267,7 @@ const CostOfGoods = ({
     const [dealReceives, setDealReceives] = useState([]);
     const [suppliers, setSuppliers] = useState([]);
     const [products, setProducts] = useState([]);
+    const [stockRecords, setStockRecords] = useState([]);
 
     // LC Consumption History Modal state
     const [selectedLcForHistory, setSelectedLcForHistory] = useState(null);
@@ -492,18 +505,43 @@ const CostOfGoods = ({
         }
     };
 
+    const fetchStockRecords = async (bypassServerCache = false) => {
+        const cached = queryClient.getQueryData(['stock']);
+        if (cached && Array.isArray(cached) && cached.length > 0) {
+            setStockRecords(cached);
+        }
+        try {
+            const data = await queryClient.fetchQuery({
+                queryKey: ['stock'],
+                staleTime: 0,
+                queryFn: () => axios.get(
+                    bypassServerCache
+                        ? `${API_BASE_URL}/api/stock?_t=${Date.now()}`
+                        : `${API_BASE_URL}/api/stock`
+                ).then(r => Array.isArray(r.data) ? r.data : []).catch(() => [])
+            });
+            setStockRecords(data);
+        } catch (error) {
+            console.error('Error fetching stock records:', error);
+        }
+    };
+
     useEffect(() => {
         fetchRecords();
         fetchLCs();
         fetchDealReceives();
         fetchSuppliers();
         fetchProducts();
+        fetchStockRecords();
 
         const socket = getSocket();
         const handleRealtimeUpdate = (data) => {
             const mod = (data?.module || '').toLowerCase().trim();
             if (!mod || ['cost-of-goods', 'costofgoods', 'cog', 'all'].includes(mod)) {
                 fetchRecords(true);
+            }
+            if (!mod || ['stock', 'lcreceive', 'lc-receive', 'cost-of-goods', 'costofgoods', 'cog', 'all'].includes(mod)) {
+                fetchStockRecords(true);
             }
             if (['lc-management', 'lc', 'all'].includes(mod)) {
                 fetchLCs();
@@ -527,6 +565,7 @@ const CostOfGoods = ({
 
         const pollTimer = setInterval(() => {
             fetchRecords(true);
+            fetchStockRecords();
         }, 30000);
 
         return () => {
@@ -1178,6 +1217,7 @@ const CostOfGoods = ({
             queryClient.invalidateQueries({ queryKey: ['stock'] });
             window.dispatchEvent(new CustomEvent('erp_data_updated', { detail: { module: 'cost-of-goods', action: editingId ? 'update' : 'create' } }));
             fetchRecords(true);
+            fetchStockRecords(true);
         } catch (error) {
             console.error('Error saving cost of goods:', error);
             setSubmitStatus('error');
@@ -1314,6 +1354,78 @@ const CostOfGoods = ({
     const uniqueSuppliers = [...new Set(records.map(r => r.supplier).filter(Boolean))];
     const uniqueProducts = [...new Set(records.map(r => r.product).filter(Boolean))];
     const uniqueBrands = [...new Set(records.map(r => r.brand).filter(Boolean))];
+
+    // Track invoices already used in LC Receive (excluding PurchaseReceive & rejected entries)
+    const lcReceiveUsedLookup = useMemo(() => {
+        const usedCogIds = new Set();
+        const usedLcInvoiceKeys = new Set();
+
+        if (!Array.isArray(stockRecords) || stockRecords.length === 0) {
+            return { usedCogIds, usedLcInvoiceKeys };
+        }
+
+        const cogById = new Map();
+        (records || []).forEach(r => {
+            if (r && r._id) {
+                cogById.set(String(r._id).trim(), r);
+            }
+        });
+
+        const registerStockEntry = (entry, parentLcNo = '', parentStatus = '') => {
+            if (!entry || isPurchaseReceiveStock(entry)) return;
+            const status = String(entry.status || parentStatus || '').toLowerCase();
+            if (status.includes('reject')) return;
+
+            const eLcKey = normalizeLcKey(entry.lcNo || parentLcNo);
+            const eInvKey = normalizeInvoiceKey(entry.invoiceNo);
+            const eCogId = String(entry.matchedCogId || '').trim();
+
+            let matchedSpecificCog = false;
+            if (eCogId && cogById.has(eCogId)) {
+                const cogRec = cogById.get(eCogId);
+                const cogLcKey = normalizeLcKey(cogRec.lcNo);
+                const cogInvKey = normalizeInvoiceKey(cogRec.invoiceNo);
+                const lcOk = !eLcKey || !cogLcKey || eLcKey === cogLcKey;
+                const invOk = Boolean(cogInvKey) && (!eInvKey || eInvKey === cogInvKey);
+                if (lcOk && invOk) {
+                    usedCogIds.add(eCogId);
+                    matchedSpecificCog = true;
+                }
+            }
+
+            if (!matchedSpecificCog && eLcKey && eInvKey) {
+                usedLcInvoiceKeys.add(`${eLcKey}::${eInvKey}`);
+            }
+        };
+
+        stockRecords.forEach(st => {
+            if (!st || isPurchaseReceiveStock(st)) return;
+            registerStockEntry(st, st.lcNo, st.status);
+            if (Array.isArray(st.entries) && st.entries.length > 0) {
+                st.entries.forEach(e => registerStockEntry(e, st.lcNo, st.status));
+            }
+        });
+
+        return { usedCogIds, usedLcInvoiceKeys };
+    }, [stockRecords, records]);
+
+    const isInvoiceUsedInLcReceive = (record) => {
+        if (!record) return false;
+        const invKey = normalizeInvoiceKey(record.invoiceNo);
+        if (!invKey) return false;
+
+        const recId = String(record._id || '').trim();
+        if (recId && lcReceiveUsedLookup.usedCogIds.has(recId)) {
+            return true;
+        }
+
+        const lcKey = normalizeLcKey(record.lcNo);
+        if (lcKey && lcReceiveUsedLookup.usedLcInvoiceKeys.has(`${lcKey}::${invKey}`)) {
+            return true;
+        }
+
+        return false;
+    };
 
     const filteredRecords = records.filter(r => {
         const query = searchQuery.toLowerCase();
@@ -1753,6 +1865,7 @@ const CostOfGoods = ({
                                                     const rateKgBdtVal = rateKgUsdVal * bdtRateVal;
                                                     const cfExpVal = record.cfOtherExpense !== undefined ? record.cfOtherExpense : '9';
                                                     const costingKgVal = rateKgBdtVal + (parseFloat(cfExpVal) || 0);
+                                                    const invoiceUsedInLcReceive = isInvoiceUsedInLcReceive(record);
 
                                                     return (
                                                         <div
@@ -1774,7 +1887,10 @@ const CostOfGoods = ({
                                                                                 #{index + 1}
                                                                             </span>
                                                                         </div>
-                                                                        <div className="font-black text-gray-900 text-sm tracking-tight truncate mt-0.5">
+                                                                        <div
+                                                                            className={`font-black text-sm tracking-tight truncate mt-0.5 ${invoiceUsedInLcReceive ? 'text-green-600' : 'text-gray-900'}`}
+                                                                            title={invoiceUsedInLcReceive ? 'Used in LC Receive' : undefined}
+                                                                        >
                                                                             {record.invoiceNo || 'No Invoice'}
                                                                         </div>
                                                                         <div className="text-xs font-semibold text-gray-600 truncate mt-0.5">
@@ -2214,6 +2330,7 @@ const CostOfGoods = ({
                                                     const cfExpVal = record.cfOtherExpense !== undefined ? record.cfOtherExpense : '9';
                                                     const costingKgVal = rateKgBdtVal + (parseFloat(cfExpVal) || 0);
                                                     const rowHighlighted = isHighlighted(record);
+                                                    const invoiceUsedInLcReceive = isInvoiceUsedInLcReceive(record);
                                                     return (
                                                         <tr
                                                             key={record._id}
@@ -2260,7 +2377,12 @@ const CostOfGoods = ({
                                                                 ) : '—'}
                                                             </td>
                                                             <td className="px-4 py-3 text-[13px] text-gray-800 max-w-[140px] truncate" title={record.supplier || ''}>{record.supplier || '—'}</td>
-                                                            <td className="px-4 py-3 text-[13px] text-gray-800">{record.invoiceNo || '—'}</td>
+                                                            <td
+                                                                className={`px-4 py-3 text-[13px] ${invoiceUsedInLcReceive ? 'text-green-600 font-semibold' : 'text-gray-800'}`}
+                                                                title={invoiceUsedInLcReceive ? 'Used in LC Receive' : undefined}
+                                                            >
+                                                                {record.invoiceNo || '—'}
+                                                            </td>
                                                             <td className="px-4 py-3 text-[13px] text-gray-800">{record.truckNo || '—'}</td>
                                                             <td className="px-4 py-3 text-[13px] text-gray-800">{record.product || '—'}</td>
                                                             <td className="px-4 py-3 text-[13px] text-gray-800">{record.brand || '—'}</td>
@@ -3193,7 +3315,14 @@ const CostOfGoods = ({
                                     ['Importer', viewData.importer],
                                     ['Exporter', viewData.exporter],
                                     ['Supplier', viewData.supplier],
-                                    ['Invoice No', viewData.invoiceNo],
+                                    ['Invoice No', viewData.invoiceNo ? (
+                                        <span
+                                            className={isInvoiceUsedInLcReceive(viewData) ? 'text-green-600' : undefined}
+                                            title={isInvoiceUsedInLcReceive(viewData) ? 'Used in LC Receive' : undefined}
+                                        >
+                                            {viewData.invoiceNo}
+                                        </span>
+                                    ) : '—'],
                                     ['Truck No', viewData.truckNo || '—'],
                                     ['Product', viewData.product],
                                     ['Brand', viewData.brand],
