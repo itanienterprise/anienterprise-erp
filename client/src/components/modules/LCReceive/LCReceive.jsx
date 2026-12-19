@@ -1961,9 +1961,15 @@ function LCReceive({
         }
     }, [products, stockFormData?.productEntries, setStockFormData]);
 
-    const isGeneralProduct = (prodName) => {
-        if (!prodName) return false;
-        const lower = String(prodName).trim().toLowerCase();
+    const isGeneralProduct = (prodOrName) => {
+        if (!prodOrName) return false;
+        if (typeof prodOrName === 'object') {
+            const cat = (prodOrName.category || '').toUpperCase().trim();
+            if (cat === 'GENERAL') return true;
+            if (cat === 'BORDER') return false;
+            return isGeneralProduct(prodOrName.name || prodOrName.ipName || '');
+        }
+        const lower = String(prodOrName).trim().toLowerCase();
 
         const knownBorderPatterns = [
             'tomato', 'orange', 'kinnow', 'malta', 'apple', 'anar', 'pomegranate', 'grape', 'dates', 'chili', 'chilli', 'drum stick', 'ginger'
@@ -2003,20 +2009,44 @@ function LCReceive({
         return true;
     };
 
+    const getLcProductNames = (lc) => {
+        if (!lc) return [];
+        const names = [];
+        const seen = new Set();
+        const addName = (val) => {
+            const trimmed = String(val || '').trim();
+            if (!trimmed) return;
+            const key = trimmed.toLowerCase();
+            if (!seen.has(key)) {
+                seen.add(key);
+                names.push(trimmed);
+            }
+        };
+        if (Array.isArray(lc.productsList) && lc.productsList.length > 0) {
+            lc.productsList.forEach(p => addName(typeof p === 'string' ? p : (p?.productName || p?.product || p?.name)));
+        }
+        if (names.length === 0) {
+            addName(lc.productName || lc.product);
+        }
+        return names;
+    };
+
     const getFilteredLCs = (input) => {
         const base = (lcRecords || []).filter(r => {
             if (stockFormData.lcNo && r.lcNo === stockFormData.lcNo) return true;
-            return isLcActive(r) && isGeneralProduct(r.productName);
+            return isLcActive(r) && getLcProductNames(r).some(p => isGeneralProduct(p));
         });
 
         const selectedProd = resolveProductName(stockFormData.productEntries?.[0]?.productName || '');
         let pool = base;
         if (selectedProd) {
-            const prodMatches = base.filter(r => {
-                const rProd = resolveProductName(r.productName);
-                return rProd.toLowerCase() === selectedProd.toLowerCase() ||
-                    (r.productName && r.productName.toLowerCase().includes(selectedProd.toLowerCase()));
-            });
+            const prodMatches = base.filter(r =>
+                getLcProductNames(r).some(name => {
+                    const rProd = resolveProductName(name);
+                    return rProd.toLowerCase() === selectedProd.toLowerCase() ||
+                        name.toLowerCase().includes(selectedProd.toLowerCase());
+                })
+            );
             if (prodMatches.length > 0) {
                 pool = prodMatches;
             }
@@ -2027,7 +2057,7 @@ function LCReceive({
         return pool.filter(r =>
             (r.lcNo || '').toLowerCase().includes(lowInput) ||
             (r.importerName || '').toLowerCase().includes(lowInput) ||
-            (r.productName || '').toLowerCase().includes(lowInput)
+            getLcProductNames(r).some(name => name.toLowerCase().includes(lowInput))
         );
     };
 
@@ -3134,13 +3164,47 @@ function LCReceive({
     };
 
     const getFilteredProducts = (input) => {
-        const generalProducts = (products || []).filter(isGeneralProduct);
-        if (!input) return [...generalProducts].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-        const lowInput = input.toLowerCase();
-        return generalProducts
-            .filter(p => 
-                p.name.toLowerCase().includes(lowInput) ||
-                (p.ipName || '').toLowerCase().includes(lowInput)
+        const generalProducts = (products || []).filter(p => isGeneralProduct(p));
+        let pool = generalProducts;
+
+        if (stockFormData.lcNo) {
+            const selectedLc = (lcRecords || []).find(lc => isSameLc(lc.lcNo, stockFormData.lcNo));
+            const lcProdNames = getLcProductNames(selectedLc);
+            if (lcProdNames.length > 0) {
+                const lcProducts = [];
+                const seen = new Set();
+                lcProdNames.forEach(rawName => {
+                    const resolved = resolveProductName(rawName);
+                    const lowRaw = rawName.trim().toLowerCase();
+                    const lowRes = String(resolved || '').trim().toLowerCase();
+                    const matched =
+                        (products || []).find(p =>
+                            (p.name || '').trim().toLowerCase() === lowRes ||
+                            (p.name || '').trim().toLowerCase() === lowRaw ||
+                            (p.ipName || '').trim().toLowerCase() === lowRaw
+                        );
+                    const entry = matched || { _id: `lc-prod-${lowRaw}`, name: resolved || rawName, ipName: rawName };
+                    const key = (entry.name || '').trim().toLowerCase();
+                    if (key && !seen.has(key)) {
+                        seen.add(key);
+                        lcProducts.push(entry);
+                    }
+                });
+                if (lcProducts.length > 0) {
+                    pool = lcProducts;
+                }
+            }
+        }
+
+        const trimmedInput = String(input || '').trim().toLowerCase();
+        const isExactMatch = trimmedInput && pool.some(p => (p.name || '').trim().toLowerCase() === trimmedInput);
+        if (!trimmedInput || isExactMatch) {
+            return [...pool].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+        }
+        return pool
+            .filter(p =>
+                (p.name || '').toLowerCase().includes(trimmedInput) ||
+                (p.ipName || '').toLowerCase().includes(trimmedInput)
             )
             .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
     };
@@ -4153,7 +4217,7 @@ function LCReceive({
                                                 >
                                                     <div className="flex flex-col">
                                                         <span className="font-bold">{lc.lcNo}</span>
-                                                        <span className="text-[10px] text-gray-500">{lc.importerName} • {lc.productName}</span>
+                                                        <span className="text-[10px] text-gray-500">{lc.importerName} • {getLcProductNames(lc).join(', ')}</span>
                                                     </div>
                                                 </button>
                                             ))}
