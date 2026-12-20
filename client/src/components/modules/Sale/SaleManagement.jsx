@@ -3559,8 +3559,17 @@ const SaleManagement = ({
             filtered = filtered.filter(lc => isLcMatchingTargetProduct(lc, targetProd, targetIpName));
         } else if (saleType === 'Border') {
             filtered = filtered.filter(lc => {
-                const pName = lc.productName || lc.product || '';
-                return isBorderProduct({ name: pName });
+                const lcProds = getLcProductNames(lc);
+                return lcProds.some(pName => {
+                    const cleanPName = pName.toLowerCase().trim();
+                    const resolved = resolveProductName(pName).toLowerCase().trim();
+                    const matched = products.find(p =>
+                        (p.name || '').toLowerCase().trim() === cleanPName ||
+                        (p.ipName || '').toLowerCase().trim() === cleanPName ||
+                        (resolved && (p.name || '').toLowerCase().trim() === resolved)
+                    );
+                    return isBorderProduct(matched || { name: pName });
+                });
             });
         }
 
