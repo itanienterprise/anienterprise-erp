@@ -256,7 +256,10 @@ const computeSaleEntryAmount = (s, entry, customerObj, fallbackRate = 0, fallbac
     }
 
     if (activeUOM === 'BAG') {
-        const bagCount = parseFloat(entry?.bag ?? entry?.packet ?? s?.bag ?? s?.packet ?? 0) || 0;
+        const rawBag = parseFloat(entry?.bag ?? entry?.packet ?? s?.bag ?? s?.packet ?? 0) || 0;
+        const retPkt = parseFloat(entry?.returnPkt) || 0;
+        const origPkt = parseFloat(entry?.originalPacket) || 0;
+        const bagCount = origPkt > 0 ? origPkt : (retPkt > 0 ? rawBag + retPkt : rawBag);
         const amt = (bagCount > 0 && rate > 0)
             ? (bagCount * rate)
             : (parseFloat(entry?.originalAmount) || parseFloat(entry?.totalAmount || entry?.amount) || fallbackAmt || 0);
@@ -375,7 +378,17 @@ export const computeCustomerBalance = (c, { salesRecords = [], purchasesList = [
                 }
 
                 const borderSale = isSaleBorder(matchingSale, c);
-                if (matchedEntry && (borderSale || (latestRate && Math.abs(finalRate - latestRate) > 0.001))) {
+                const matchedOrigQty = parseFloat(matchedEntry?.originalQuantity) || 0;
+                const matchedNetQty = parseFloat(matchedEntry?.quantity ?? matchedEntry?.qty) || 0;
+                const matchedRetQty = parseFloat(matchedEntry?.returnQty) || 0;
+                const hasEntryReturn = Boolean(matchedEntry && (matchedRetQty > 0 || matchedOrigQty > matchedNetQty));
+
+                const legacyOrigQty = parseFloat(matchingSale?.originalQuantity) || 0;
+                const legacyNetQty = parseFloat(matchingSale?.quantity ?? matchingSale?.qty) || 0;
+                const legacyRetQty = parseFloat(matchingSale?.returnQty) || 0;
+                const hasLegacyReturn = legacyRetQty > 0 || legacyOrigQty > legacyNetQty;
+
+                if (matchedEntry && (borderSale || hasEntryReturn || (latestRate && Math.abs(finalRate - latestRate) > 0.001))) {
                     finalAmount = computeSaleEntryAmount(
                         matchingSale,
                         {
@@ -391,7 +404,7 @@ export const computeCustomerBalance = (c, { salesRecords = [], purchasesList = [
                         latestRate || finalRate,
                         finalAmount
                     );
-                } else if (!matchedEntry && mItems.length === 0 && (borderSale || (matchingSale.unitPrice && Math.abs(finalRate - (parseFloat(matchingSale.unitPrice) || 0)) > 0.001))) {
+                } else if (!matchedEntry && mItems.length === 0 && (borderSale || hasLegacyReturn || (matchingSale.unitPrice && Math.abs(finalRate - (parseFloat(matchingSale.unitPrice) || 0)) > 0.001))) {
                     finalAmount = computeSaleEntryAmount(matchingSale, matchingSale, c, finalRate, finalAmount);
                 }
             }

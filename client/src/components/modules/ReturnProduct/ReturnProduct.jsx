@@ -35,6 +35,10 @@ const ReturnProduct = ({ currentUser, refreshPendingIndicators, onReturnsUpdated
         const cached = queryClient.getQueryData(['sales']);
         return Array.isArray(cached) && cached.length > 0 ? cached : [];
     });
+    const [products, setProducts] = useState(() => {
+        const cached = queryClient.getQueryData(['products']);
+        return Array.isArray(cached) && cached.length > 0 ? cached : [];
+    });
     const [isLoading, setIsLoading] = useState(() => {
         const cached = queryClient.getQueryData(['returns']);
         return !(Array.isArray(cached) && cached.length > 0);
@@ -143,18 +147,97 @@ const ReturnProduct = ({ currentUser, refreshPendingIndicators, onReturnsUpdated
         }
     };
 
-    useEffect(() => {
-        const qty = parseFloat(formData.quantity);
-        const pktSize = parseFloat(formData.packetSize);
+    const parseNumericSize = (val) => {
+        if (val === null || val === undefined || val === '') return 0;
+        const num = parseFloat(String(val).replace(/[^0-9.]/g, ''));
+        return !isNaN(num) && num > 0 ? num : 0;
+    };
 
-        if (qty > 0 && pktSize > 0) {
-            const calculatedBags = (qty / pktSize).toFixed(2);
-            // Only update if it's different to avoid infinite loops
-            if (parseFloat(formData.bags) !== parseFloat(calculatedBags)) {
-                setFormData(prev => ({ ...prev, bags: calculatedBags }));
+    const resolvePacketSize = (productName, brandName, be = null, item = null, existingSize = 0) => {
+        const fromBe = parseNumericSize(be?.bagSize || be?.packetSize);
+        if (fromBe > 0) return fromBe;
+
+        const fromItem = parseNumericSize(item?.bagSize || item?.packetSize);
+        if (fromItem > 0) return fromItem;
+
+        const prodKey = (productName || '').toLowerCase().trim();
+        const brandKey = (brandName || '').toLowerCase().trim();
+        if (prodKey && Array.isArray(products) && products.length > 0) {
+            const matchedProd = products.find(p =>
+                (item?.productId && p._id === item.productId) ||
+                (p.name || p.productName || '').toLowerCase().trim() === prodKey
+            );
+            if (matchedProd) {
+                if (brandKey && Array.isArray(matchedProd.brands)) {
+                    const matchedBrand = matchedProd.brands.find(b =>
+                        (b.brand || b.brandName || '').toLowerCase().trim() === brandKey
+                    );
+                    const fromBrand = parseNumericSize(matchedBrand?.packetSize || matchedBrand?.bagSize);
+                    if (fromBrand > 0) return fromBrand;
+                }
+                const fromProd = parseNumericSize(matchedProd.packetSize || matchedProd.bagSize);
+                if (fromProd > 0) return fromProd;
             }
         }
-    }, [formData.quantity, formData.packetSize, formData.bags]);
+
+        const src = be || item;
+        if (src) {
+            const srcQty = parseFloat(src.originalQuantity || src.quantity) || 0;
+            const srcBag = parseFloat(src.originalPacket || src.bag || src.packet || src.bags) || 0;
+            if (srcQty > 0 && srcBag > 0) {
+                const derived = Math.round((srcQty / srcBag) * 100) / 100;
+                if (derived > 0) return derived;
+            }
+        }
+
+        const fromExisting = parseNumericSize(existingSize);
+        if (fromExisting > 0) return fromExisting;
+
+        return 30;
+    };
+
+    const getEffectivePacketSize = (data) => {
+        const currentSize = parseNumericSize(data.packetSize);
+        if (currentSize > 0) return currentSize;
+        const pItems = data.purchaseItems || [];
+        const matchedItem = pItems.find(i => (i.productName || '').toLowerCase().trim() === (data.productName || '').toLowerCase().trim());
+        const matchedBe = matchedItem?.brandEntries?.find(b =>
+            (b.brandName || b.brand || '').toLowerCase().trim() === (data.brand || '').toLowerCase().trim()
+        );
+        return resolvePacketSize(data.productName, data.brand, matchedBe, matchedItem);
+    };
+
+    const handleQuantityChange = (value) => {
+        setFormData(prev => {
+            const bSize = getEffectivePacketSize(prev);
+            const valNum = parseFloat(value);
+            const calculatedBags = (value === '' || isNaN(valNum) || bSize <= 0)
+                ? ''
+                : (Number.isInteger(valNum / bSize) ? (valNum / bSize).toString() : (valNum / bSize).toFixed(2));
+            return {
+                ...prev,
+                quantity: value,
+                bags: calculatedBags,
+                packetSize: prev.packetSize || bSize
+            };
+        });
+    };
+
+    const handleBagsChange = (value) => {
+        setFormData(prev => {
+            const bSize = getEffectivePacketSize(prev);
+            const valNum = parseFloat(value);
+            const calculatedQty = (value === '' || isNaN(valNum) || bSize <= 0)
+                ? ''
+                : (Number.isInteger(valNum * bSize) ? (valNum * bSize).toString() : (valNum * bSize).toFixed(2));
+            return {
+                ...prev,
+                bags: value,
+                quantity: calculatedQty,
+                packetSize: prev.packetSize || bSize
+            };
+        });
+    };
 
     const fetchReturns = async (silent = false) => {
         const cached = queryClient.getQueryData(['returns']);
@@ -189,6 +272,22 @@ const ReturnProduct = ({ currentUser, refreshPendingIndicators, onReturnsUpdated
             setSales(data);
         } catch (error) {
             console.error('Error fetching sales:', error);
+        }
+    };
+
+    const fetchProducts = async () => {
+        const cached = queryClient.getQueryData(['products']);
+        if (cached && Array.isArray(cached) && cached.length > 0) {
+            setProducts(cached);
+        }
+        try {
+            const data = await queryClient.fetchQuery({
+                queryKey: ['products'],
+                queryFn: () => axios.get(`${API_BASE_URL}/api/products`).then(r => Array.isArray(r.data) ? r.data : [])
+            });
+            setProducts(data);
+        } catch (error) {
+            console.error('Error fetching products:', error);
         }
     };
 
@@ -344,6 +443,7 @@ const ReturnProduct = ({ currentUser, refreshPendingIndicators, onReturnsUpdated
     useEffect(() => {
         fetchReturns();
         fetchSales();
+        fetchProducts();
         fetchWarehouses();
         fetchEmployees();
 
@@ -355,6 +455,9 @@ const ReturnProduct = ({ currentUser, refreshPendingIndicators, onReturnsUpdated
             }
             if (['sales', 'sale', 'orders', 'all'].includes(mod)) {
                 fetchSales();
+            }
+            if (['products', 'product', 'all'].includes(mod)) {
+                fetchProducts();
             }
             if (['warehouses', 'warehouse', 'stock', 'all'].includes(mod)) {
                 fetchWarehouses();
@@ -569,7 +672,7 @@ const ReturnProduct = ({ currentUser, refreshPendingIndicators, onReturnsUpdated
                                 be.returnQty = totalRetQty;
                                 be.returnPkt = totalRetPkt;
                                 be.quantity = Math.max(0, be.originalQuantity - totalRetQty);
-                                be.packet = Math.max(0, (be.originalPacket || be.originalQuantity / (formData.packetSize || 50)) - totalRetPkt);
+                                be.packet = Math.max(0, (be.originalPacket || be.originalQuantity / (formData.packetSize || 30)) - totalRetPkt);
                                 if (be.bags) be.bags = be.packet;
 
                                 const price = parseFloat(be.unitPrice) || 0;
@@ -680,13 +783,13 @@ const ReturnProduct = ({ currentUser, refreshPendingIndicators, onReturnsUpdated
     const handleEdit = (ret) => {
         // Find the original sale to populate purchaseItems if editing
         const originalSale = sales.find(s => s.invoiceNo === ret.invoiceNo);
+        const pItems = originalSale ? (originalSale.items || []) : (ret.purchaseItems || []);
+        const matchedItem = pItems.find(i => i.productName === ret.productName);
+        const matchedBe = matchedItem?.brandEntries?.find(b => (b.brandName || b.brand) === ret.brand);
         let retLcNo = ret.lcNo || '';
         if (!retLcNo) {
-            const pItems = originalSale ? (originalSale.items || []) : (ret.purchaseItems || []);
-            const matchedItem = pItems.find(i => i.productName === ret.productName);
             if (matchedItem) {
                 if (matchedItem.brandEntries && matchedItem.brandEntries.length > 0) {
-                    const matchedBe = matchedItem.brandEntries.find(b => (b.brandName || b.brand) === ret.brand);
                     retLcNo = (matchedBe && (matchedBe.lcNo || matchedBe.lcNumber)) || matchedItem.lcNo || '';
                 } else {
                     retLcNo = matchedItem.lcNo || '';
@@ -694,13 +797,15 @@ const ReturnProduct = ({ currentUser, refreshPendingIndicators, onReturnsUpdated
             }
             if (!retLcNo && originalSale) retLcNo = originalSale.lcNo || '';
         }
+        const resolvedPktSize = resolvePacketSize(ret.productName, ret.brand, matchedBe, matchedItem, ret.packetSize);
         setFormData({
             ...ret,
             lcNo: retLcNo,
+            packetSize: resolvedPktSize,
             entryBy: ret.entryBy || '',
             entryByName: ret.entryByName || '',
             returnExpense: ret.returnExpense !== undefined ? ret.returnExpense : '',
-            purchaseItems: originalSale ? (originalSale.items || []) : (ret.purchaseItems || [])
+            purchaseItems: pItems
         });
         setEditingId(ret._id);
         setInvoiceSearch(ret.invoiceNo);
@@ -937,14 +1042,18 @@ const ReturnProduct = ({ currentUser, refreshPendingIndicators, onReturnsUpdated
 
         let defaultWh = sale.port || '';
         let defaultLcNo = sale.lcNo || sale.lcNumber || '';
+        let defaultPacketSize = 0;
         if (items.length > 0) {
             const firstItem = items[0];
             if (firstItem.brandEntries && firstItem.brandEntries.length > 0) {
-                defaultWh = firstItem.brandEntries[0].warehouseName || firstItem.brandEntries[0].warehouse || defaultWh;
-                defaultLcNo = firstItem.brandEntries[0].lcNo || firstItem.brandEntries[0].lcNumber || firstItem.lcNo || defaultLcNo;
+                const firstBe = firstItem.brandEntries[0];
+                defaultWh = firstBe.warehouseName || firstBe.warehouse || defaultWh;
+                defaultLcNo = firstBe.lcNo || firstBe.lcNumber || firstItem.lcNo || defaultLcNo;
+                defaultPacketSize = resolvePacketSize(firstItem.productName, firstBe.brandName || firstBe.brand, firstBe, firstItem);
             } else {
                 defaultWh = firstItem.warehouseName || firstItem.warehouse || defaultWh;
                 defaultLcNo = firstItem.lcNo || defaultLcNo;
+                defaultPacketSize = resolvePacketSize(firstItem.productName, '', null, firstItem);
             }
         }
 
@@ -958,6 +1067,7 @@ const ReturnProduct = ({ currentUser, refreshPendingIndicators, onReturnsUpdated
             customerId: sale.customerId || '',
             productName: prodName,
             lcNo: defaultLcNo || prev.lcNo || '',
+            packetSize: defaultPacketSize || prev.packetSize || 0,
             purchaseItems: items,
             warehouse: defaultWh || prev.warehouse || ''
         }));
@@ -1004,18 +1114,25 @@ const ReturnProduct = ({ currentUser, refreshPendingIndicators, onReturnsUpdated
                                 setShowForm(true);
                                 setEditingId(null);
                                 setInvoiceSearch('');
+                                setWarehouseSearch('');
                                 setFormData({
                                     date: new Date().toISOString().split('T')[0],
                                     invoiceNo: '',
+                                    invoiceDate: '',
+                                    companyName: '',
+                                    phone: '',
                                     customerName: '',
                                     productName: '',
                                     lcNo: '',
                                     brand: '',
                                     quantity: '',
+                                    bags: '',
+                                    warehouse: '',
                                     returnPrice: '',
                                     returnExpense: '',
                                     reason: '',
                                     status: 'Pending',
+                                    packetSize: 0,
                                     originalQuantity: '',
                                     purchaseItems: []
                                 });
@@ -1171,15 +1288,17 @@ const ReturnProduct = ({ currentUser, refreshPendingIndicators, onReturnsUpdated
                                                             const rowLcNo = be.lcNo || be.lcNumber || item.lcNo || item.lcNumber || '';
                                                             return (
                                                                 <tr key={`${idx}-${beIdx}`} className="cursor-pointer hover:bg-blue-50/50" onClick={() => {
+                                                                    const resolvedPktSize = resolvePacketSize(item.productName, be.brand || be.brandName, be, item);
                                                                     setFormData(prev => ({
                                                                         ...prev,
                                                                         productName: item.productName,
                                                                         lcNo: rowLcNo,
                                                                         brand: be.brand || be.brandName || '',
                                                                         quantity: '',
+                                                                        bags: '',
                                                                         returnPrice: be.unitPrice || 0,
                                                                         originalQuantity: parseFloat(be.quantity || 0) + (parseFloat(be.returnQty) || 0),
-                                                                        packetSize: parseFloat(be.packetSize || item.packetSize || be.bagSize || item.bagSize || 50),
+                                                                        packetSize: resolvedPktSize,
                                                                         warehouse: beWh || prev.warehouse || ''
                                                                     }));
                                                                     if (beWh) setWarehouseSearch(beWh);
@@ -1198,15 +1317,17 @@ const ReturnProduct = ({ currentUser, refreshPendingIndicators, onReturnsUpdated
                                                             const rowLcNo = item.lcNo || item.lcNumber || '';
                                                             return (
                                                                 <tr className="cursor-pointer hover:bg-blue-50/50" onClick={() => {
+                                                                    const resolvedPktSize = resolvePacketSize(item.productName, '', null, item);
                                                                     setFormData(prev => ({
                                                                         ...prev,
                                                                         productName: item.productName,
                                                                         lcNo: rowLcNo,
                                                                         brand: '-',
                                                                         quantity: '',
+                                                                        bags: '',
                                                                         returnPrice: item.unitPrice || item.rate || 0,
                                                                         originalQuantity: parseFloat(item.quantity || 0) + (parseFloat(item.returnQty) || 0),
-                                                                        packetSize: parseFloat(item.packetSize || item.bagSize || 50),
+                                                                        packetSize: resolvedPktSize,
                                                                         warehouse: itemWh || prev.warehouse || ''
                                                                     }));
                                                                     if (itemWh) setWarehouseSearch(itemWh);
@@ -1269,10 +1390,11 @@ const ReturnProduct = ({ currentUser, refreshPendingIndicators, onReturnsUpdated
                                 <label className="return-product-form-label">Return Quantity</label>
                                 <input
                                     type="number"
+                                    step="any"
                                     className="return-product-form-input"
                                     placeholder="Enter qty"
                                     value={formData.quantity}
-                                    onChange={(e) => setFormData({ ...formData, quantity: e.target.value })}
+                                    onChange={(e) => handleQuantityChange(e.target.value)}
                                     required
                                 />
                             </div>
@@ -1281,10 +1403,11 @@ const ReturnProduct = ({ currentUser, refreshPendingIndicators, onReturnsUpdated
                                 <label className="return-product-form-label">Return Bags</label>
                                 <input
                                     type="number"
+                                    step="any"
                                     className="return-product-form-input"
                                     placeholder="Bags"
                                     value={formData.bags}
-                                    onChange={(e) => setFormData({ ...formData, bags: e.target.value })}
+                                    onChange={(e) => handleBagsChange(e.target.value)}
                                 />
                             </div>
 

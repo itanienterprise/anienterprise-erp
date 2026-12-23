@@ -1476,7 +1476,7 @@ const _calculateStockDataImpl = (stockRecords, stockFilters, stockSearchQuery = 
                     if (siName === keyLower) {
                         const itemBrandEntries = (si.brandEntries && si.brandEntries.length > 0)
                             ? si.brandEntries
-                            : [{ brand: si.brand || '', quantity: si.quantity, packet: si.packet, packetSize: si.packetSize, warehouseName: si.warehouseName || si.whName || '', lcNo: si.lcNo || '' }];
+                            : [{ brand: si.brand || '', quantity: si.quantity, originalQuantity: si.originalQuantity, returnQty: si.returnQty, packet: si.packet, originalPacket: si.originalPacket, packetSize: si.packetSize, warehouseName: si.warehouseName || si.whName || '', lcNo: si.lcNo || '' }];
 
                         itemBrandEntries.forEach((be, beIdx) => {
                             const beBrand = (be.brand || 'No Brand').trim().toLowerCase();
@@ -1532,8 +1532,26 @@ const _calculateStockDataImpl = (stockRecords, stockFilters, stockSearchQuery = 
                                 const saleWH = (be.warehouseName || si.whName || si.warehouse || sale.warehouse || sale.whName || '').trim().toLowerCase();
                                 if (isWhFilter && saleWH && !saleWH.startsWith(stockFilters.warehouse.toLowerCase()) && saleWH !== stockFilters.warehouse.toLowerCase()) return;
 
-                                const sq = safeParse(be.quantity);
-                                let sp = safeParse(be.bag !== undefined && be.bag !== null && be.bag !== '' ? be.bag : be.packet);
+                                const sType = (sale.saleType || '').toLowerCase();
+                                const sStatus = (sale.status || '').toLowerCase();
+                                const inv = (sale.invoiceNo || sale.orderNo || '').trim().toUpperCase();
+                                const ordNo = (sale.orderNo || sale.invoiceNo || '').trim().toUpperCase();
+                                const ordId = sale._id ? sale._id.toString().trim().toUpperCase() : '';
+                                const isOrder = sType === 'order' || inv.startsWith('ORD') || sale.isOrderEntry === true;
+                                const isFulfilled = sStatus === 'complete' || sStatus === 'completed' || sale.isFulfilled === true;
+
+                                // For General Sales, returned stock is added back via dedicated 'Returned Stock'
+                                // warehouse records in the selected return warehouse. Use the gross shipped quantity
+                                // here so the selling warehouse is not also credited (preventing double-counting).
+                                const netSq = safeParse(be.quantity);
+                                const retSq = safeParse(be.returnQty);
+                                const origSq = safeParse(be.originalQuantity);
+                                const isReturnedSale = !isOrder && (origSq > netSq || retSq > 0);
+                                const sq = isReturnedSale ? (origSq > 0 ? origSq : netSq + retSq) : netSq;
+
+                                let sp = (isReturnedSale && safeParse(be.originalPacket) > 0)
+                                    ? safeParse(be.originalPacket)
+                                    : safeParse(be.bag !== undefined && be.bag !== null && be.bag !== '' ? be.bag : be.packet);
                                 const pSize = brandObj.packetSize || 30;
 
                                 if (sq > 0 && pSize > 0) {
@@ -1544,14 +1562,6 @@ const _calculateStockDataImpl = (stockRecords, stockFilters, stockSearchQuery = 
                                 }
 
                                 consumedSales.add(saleEntryId);
-
-                                const sType = (sale.saleType || '').toLowerCase();
-                                const sStatus = (sale.status || '').toLowerCase();
-                                const inv = (sale.invoiceNo || sale.orderNo || '').trim().toUpperCase();
-                                const ordNo = (sale.orderNo || sale.invoiceNo || '').trim().toUpperCase();
-                                const ordId = sale._id ? sale._id.toString().trim().toUpperCase() : '';
-                                const isOrder = sType === 'order' || inv.startsWith('ORD') || sale.isOrderEntry === true;
-                                const isFulfilled = sStatus === 'complete' || sStatus === 'completed' || sale.isFulfilled === true;
 
                                 const pKeyName = (si.productName || item.productName || item.product || '').trim().toLowerCase();
                                 const bKeyName = (be.brand || '').trim().toLowerCase();
@@ -1734,7 +1744,7 @@ const _calculateStockDataImpl = (stockRecords, stockFilters, stockSearchQuery = 
             const group = groupedStock[sProdName];
             const itemBrandEntries = (si.brandEntries && si.brandEntries.length > 0)
                 ? si.brandEntries
-                : [{ brand: si.brand || '', quantity: si.quantity, packet: si.packet, packetSize: si.packetSize, warehouseName: si.warehouseName || si.whName || '', lcNo: si.lcNo || '' }];
+                : [{ brand: si.brand || '', quantity: si.quantity, originalQuantity: si.originalQuantity, returnQty: si.returnQty, packet: si.packet, originalPacket: si.originalPacket, packetSize: si.packetSize, warehouseName: si.warehouseName || si.whName || '', lcNo: si.lcNo || '' }];
 
             itemBrandEntries.forEach((be, beIdx) => {
                 const saleWH = (be.warehouseName || si.whName || si.warehouse || sale.warehouse || sale.whName || '').trim().toLowerCase();
@@ -1852,15 +1862,6 @@ const _calculateStockDataImpl = (stockRecords, stockFilters, stockSearchQuery = 
                     consumedSales.add(saleEntryId);
                     const sDate = (sale.date || '').split('T')[0];
                     const isBefore = startDate && sDate < startDate;
-                    const sq = safeParse(be.quantity);
-                    let sp = safeParse(be.bag !== undefined && be.bag !== null && be.bag !== '' ? be.bag : be.packet);
-                    const pSize = brandObj.packetSize || 30;
-                    if (sq > 0 && pSize > 0) {
-                        const expectedPkt = sq / pSize;
-                        if (sp <= 0 || Math.abs(sp * pSize - sq) > (pSize * 0.5)) {
-                            sp = expectedPkt;
-                        }
-                    }
 
                     const sType = (sale.saleType || '').toLowerCase();
                     const sStatus = (sale.status || '').toLowerCase();
@@ -1869,6 +1870,25 @@ const _calculateStockDataImpl = (stockRecords, stockFilters, stockSearchQuery = 
                     const ordId = sale._id ? sale._id.toString().trim().toUpperCase() : '';
                     const isOrder = sType === 'order' || inv.startsWith('ORD') || sale.isOrderEntry === true;
                     const isFulfilled = sStatus === 'complete' || sStatus === 'completed' || sale.isFulfilled === true;
+
+                    // Use gross shipped quantity for General Sales since returned stock is
+                    // credited via dedicated 'Returned Stock' records in the return warehouse.
+                    const netSq = safeParse(be.quantity);
+                    const retSq = safeParse(be.returnQty);
+                    const origSq = safeParse(be.originalQuantity);
+                    const isReturnedSale = !isOrder && (origSq > netSq || retSq > 0);
+                    const sq = isReturnedSale ? (origSq > 0 ? origSq : netSq + retSq) : netSq;
+
+                    let sp = (isReturnedSale && safeParse(be.originalPacket) > 0)
+                        ? safeParse(be.originalPacket)
+                        : safeParse(be.bag !== undefined && be.bag !== null && be.bag !== '' ? be.bag : be.packet);
+                    const pSize = brandObj.packetSize || 30;
+                    if (sq > 0 && pSize > 0) {
+                        const expectedPkt = sq / pSize;
+                        if (sp <= 0 || Math.abs(sp * pSize - sq) > (pSize * 0.5)) {
+                            sp = expectedPkt;
+                        }
+                    }
 
                     const pKeyName = (si.productName || '').trim().toLowerCase();
                     const bKeyName = (be.brand || '').trim().toLowerCase();
