@@ -82,3 +82,62 @@ export const generateSignature = (payload, timestamp) => {
         return null;
     }
 };
+
+// Offload large AES payload decryption (>= 40KB) to a Web Worker so the UI thread never freezes
+let decryptWorkerInstance = null;
+let decryptWorkerFailed = false;
+let workerJobId = 1;
+const pendingWorkerJobs = new Map();
+
+const getDecryptWorker = () => {
+    if (decryptWorkerFailed || typeof window === 'undefined' || typeof Worker === 'undefined') {
+        return null;
+    }
+    if (!decryptWorkerInstance) {
+        try {
+            decryptWorkerInstance = new Worker(new URL('./decryptWorker.js', import.meta.url), { type: 'module' });
+            decryptWorkerInstance.onmessage = (event) => {
+                const { id, data, error } = event.data || {};
+                const job = pendingWorkerJobs.get(id);
+                if (!job) return;
+                pendingWorkerJobs.delete(id);
+                if (error) {
+                    job.reject(new Error(error));
+                } else {
+                    job.resolve(data);
+                }
+            };
+            decryptWorkerInstance.onerror = () => {
+                decryptWorkerFailed = true;
+                decryptWorkerInstance = null;
+                pendingWorkerJobs.forEach(job => job.reject(new Error('Worker unavailable')));
+                pendingWorkerJobs.clear();
+            };
+        } catch (_) {
+            decryptWorkerFailed = true;
+            return null;
+        }
+    }
+    return decryptWorkerInstance;
+};
+
+export const decryptDataAsync = async (ciphertext) => {
+    if (!ciphertext || typeof ciphertext !== 'string') return ciphertext;
+    // Small payloads decrypt in <1ms and hit the in-memory cache; keep them synchronous
+    if (ciphertext.length < 40000 || decryptionCache.has(ciphertext)) {
+        return decryptData(ciphertext);
+    }
+    const worker = getDecryptWorker();
+    if (!worker) {
+        return decryptData(ciphertext);
+    }
+    try {
+        return await new Promise((resolve, reject) => {
+            const id = workerJobId++;
+            pendingWorkerJobs.set(id, { resolve, reject });
+            worker.postMessage({ id, ciphertext, secretKey: SECRET_KEY });
+        });
+    } catch (_) {
+        return decryptData(ciphertext);
+    }
+};

@@ -170,86 +170,119 @@ const memoryCache = {
   pendingTimestamp: 0
 };
 
+// In-Flight Request Coalescing Map: prevents thundering herd DB queries when multiple users refresh simultaneously
+const inFlightCacheFetches = new Map();
+
+const coalesceCachedFetch = (cacheKey, fetcher) => {
+  if (memoryCache[cacheKey]) {
+    return Promise.resolve(memoryCache[cacheKey]);
+  }
+  if (inFlightCacheFetches.has(cacheKey)) {
+    return inFlightCacheFetches.get(cacheKey);
+  }
+  const currentPromise = (async () => {
+    const result = await fetcher();
+    // Only populate cache if this in-flight fetch was not invalidated mid-flight
+    if (inFlightCacheFetches.get(cacheKey) === currentPromise) {
+      memoryCache[cacheKey] = result;
+    }
+    return result;
+  })().finally(() => {
+    if (inFlightCacheFetches.get(cacheKey) === currentPromise) {
+      inFlightCacheFetches.delete(cacheKey);
+    }
+  });
+  inFlightCacheFetches.set(cacheKey, currentPromise);
+  return currentPromise;
+};
+
+const clearCacheKey = (k) => {
+  memoryCache[k] = null;
+  inFlightCacheFetches.delete(k);
+};
+
 const invalidateMemoryCache = (modName, options = {}) => {
   const mod = (modName || '').toLowerCase().trim();
-  memoryCache.pendingIndicators = null;
+  clearCacheKey('pendingIndicators');
   if (!mod || mod === 'all') {
-    Object.keys(memoryCache).forEach(k => { if (k !== 'pendingTimestamp') memoryCache[k] = null; });
+    Object.keys(memoryCache).forEach(k => { if (k !== 'pendingTimestamp') clearCacheKey(k); });
+    inFlightCacheFetches.clear();
     return;
   }
   if (['ip', 'ips', 'ip-record', 'ip-records', 'iprecord', 'iprecords'].includes(mod)) {
-    memoryCache.ipRecords = null;
-    memoryCache.ipRecordsLightweight = null;
+    clearCacheKey('ipRecords');
+    clearCacheKey('ipRecordsLightweight');
   }
   if (['stock', 'stock-baseline'].includes(mod)) {
-    memoryCache.stock = null;
-    memoryCache.warehouses = null;
+    clearCacheKey('stock');
+    clearCacheKey('warehouses');
   }
   if (['sale', 'sales'].includes(mod)) {
     if (!options?.preserveSalesCache) {
-      memoryCache.sales = null;
+      clearCacheKey('sales');
     }
-    memoryCache.customers = null;
-    memoryCache.customersLightweight = null;
+    clearCacheKey('customers');
+    clearCacheKey('customersLightweight');
   }
-  if (['purchase', 'purchases'].includes(mod)) memoryCache.purchases = null;
+  if (['purchase', 'purchases'].includes(mod)) clearCacheKey('purchases');
   if (['purchase-receive', 'purchase-receives', 'purchasereceive', 'purchasereceives'].includes(mod)) {
-    memoryCache.purchaseReceives = null;
-    memoryCache.stock = null;
-    memoryCache.warehouses = null;
+    clearCacheKey('purchaseReceives');
+    clearCacheKey('stock');
+    clearCacheKey('warehouses');
   }
   if (['lc-purchase', 'lc-purchases', 'lcpurchase', 'lcpurchases'].includes(mod)) {
-    memoryCache.lcPurchases = null;
+    clearCacheKey('lcPurchases');
   }
   if (['deal-receive', 'deal-receives', 'dealreceive', 'dealreceives'].includes(mod)) {
-    memoryCache.dealReceives = null;
-    memoryCache.lcPurchases = null;
+    clearCacheKey('dealReceives');
+    clearCacheKey('lcPurchases');
   }
   if (['customer', 'customers', 'payment-collection', 'paymentcollection', 'payments', 'pay-to-customer', 'paytocustomer'].includes(mod)) {
-    memoryCache.customers = null;
-    memoryCache.customersLightweight = null;
+    clearCacheKey('customers');
+    clearCacheKey('customersLightweight');
     if (!options?.preserveSalesCache) {
-      memoryCache.sales = null;
+      clearCacheKey('sales');
     }
   }
   if (['employee', 'employees'].includes(mod)) {
-    memoryCache.employeesLightweight = null;
+    clearCacheKey('employeesLightweight');
   }
   if (['warehouse', 'warehouses', 'transfer', 'transfers'].includes(mod)) {
-    memoryCache.warehouses = null;
-    memoryCache.stock = null;
+    clearCacheKey('warehouses');
+    clearCacheKey('stock');
   }
-  if (['insurance-payment', 'insurance-payments'].includes(mod)) memoryCache.insurancePayments = null;
-  if (['cnf-payment', 'cnf-payments'].includes(mod)) memoryCache.cnfPayments = null;
+  if (['insurance-payment', 'insurance-payments'].includes(mod)) clearCacheKey('insurancePayments');
+  if (['cnf-payment', 'cnf-payments'].includes(mod)) clearCacheKey('cnfPayments');
   if (['return', 'returns', 'return-product', 'return-products', 'returnproduct', 'returnproducts'].includes(mod)) {
-    memoryCache.returns = null;
-    memoryCache.stock = null;
-    memoryCache.warehouses = null;
-    memoryCache.customers = null;
+    clearCacheKey('returns');
+    clearCacheKey('stock');
+    clearCacheKey('warehouses');
+    clearCacheKey('customers');
     if (!options?.preserveSalesCache) {
-      memoryCache.sales = null;
+      clearCacheKey('sales');
     }
   }
   if (['cost-of-goods', 'costofgoods', 'cog'].includes(mod)) {
-    memoryCache.costOfGoods = null;
+    clearCacheKey('costOfGoods');
   }
   if (['token', 'tokens'].includes(mod)) {
-    memoryCache.tokens = null;
+    clearCacheKey('tokens');
   }
   if (['product', 'products'].includes(mod)) {
-    memoryCache.products = null;
+    clearCacheKey('products');
   }
   if (['pi', 'pis', 'proforma-invoice'].includes(mod)) {
-    memoryCache.pi = null;
+    clearCacheKey('pi');
   }
   if (['packing-list', 'packing-lists', 'packinglist', 'packinglists'].includes(mod)) {
-    memoryCache.packingLists = null;
-    memoryCache.packingListsLightweight = null;
+    clearCacheKey('packingLists');
+    clearCacheKey('packingListsLightweight');
   }
-  if (['deposit', 'deposits'].includes(mod)) memoryCache['deposits'] = null;
-  if (['withdrawal', 'withdrawals'].includes(mod)) memoryCache['withdrawals'] = null;
-  if (['fund-transfer', 'fund-transfers', 'fundtransfer'].includes(mod)) memoryCache['fund-transfers'] = null;
-  memoryCache.pendingIndicators = null;
+  if (['deposit', 'deposits'].includes(mod)) clearCacheKey('deposits');
+  if (['withdrawal', 'withdrawals'].includes(mod)) clearCacheKey('withdrawals');
+  if (['fund-transfer', 'fund-transfers', 'fundtransfer'].includes(mod)) clearCacheKey('fund-transfers');
+  if (['bank-dollar-rates', 'bankdollarrates'].includes(mod)) clearCacheKey('bankDollarRates');
+  clearCacheKey('pendingIndicators');
 };
 
 const broadcastUpdate = (moduleName, action = 'update', payload = {}) => {
@@ -1370,30 +1403,34 @@ apiRouter.get('/api/pending-indicators', async (req, res) => {
       return res.json(memoryCache.pendingIndicators);
     }
 
-    const getCachedOrFetch = async (cacheKey, Model, decryptFn) => {
-      if (memoryCache[cacheKey]) return memoryCache[cacheKey];
-      const records = await Model.find().sort({ createdAt: -1 });
-      const decrypted = records.map(r => {
-        let d = decryptRecordWithUnwrap(r.data);
-        return { ...d, _id: r._id, createdAt: d?.createdAt || r.createdAt, ...(decryptFn ? decryptFn(r, d) : {}) };
-      });
-      memoryCache[cacheKey] = decrypted;
-      return decrypted;
-    };
+    if (req.query.force) {
+      clearCacheKey('pendingIndicators');
+    }
 
-    const [stockData, salesData, purchasesData, purchaseReceivesData, customersData, whData, insPaymentsData, cnfPaymentsData, depositsData, withdrawalsData, fundTransfersData] = await Promise.all([
-      getCachedOrFetch('stock', Stock),
-      getCachedOrFetch('sales', Sale, (r, d) => ({ saleType: d.saleType || r.saleType, invoiceNo: d.invoiceNo || r.invoiceNo })),
-      getCachedOrFetch('purchases', Purchase),
-      getCachedOrFetch('purchaseReceives', PurchaseReceive),
-      getCachedOrFetch('customers', Customer),
-      getCachedOrFetch('warehouses', Warehouse),
-      getCachedOrFetch('insurancePayments', InsurancePayment),
-      getCachedOrFetch('cnfPayments', CnFPayment),
-      getCachedOrFetch('deposits', Deposit),
-      getCachedOrFetch('withdrawals', Withdrawal),
-      getCachedOrFetch('fund-transfers', FundTransfer)
-    ]);
+    const result = await coalesceCachedFetch('pendingIndicators', async () => {
+      const getCachedOrFetch = (cacheKey, Model, decryptFn) => {
+        return coalesceCachedFetch(cacheKey, async () => {
+          const records = await Model.find().sort({ createdAt: -1 }).lean();
+          return records.map(r => {
+            let d = decryptRecordWithUnwrap(r.data);
+            return { ...d, _id: r._id, createdAt: d?.createdAt || r.createdAt, ...(decryptFn ? decryptFn(r, d) : {}) };
+          });
+        });
+      };
+
+      const [stockData, salesData, purchasesData, purchaseReceivesData, customersData, whData, insPaymentsData, cnfPaymentsData, depositsData, withdrawalsData, fundTransfersData] = await Promise.all([
+        getCachedOrFetch('stock', Stock),
+        getCachedOrFetch('sales', Sale, (r, d) => ({ saleType: d.saleType || r.saleType, invoiceNo: d.invoiceNo || r.invoiceNo })),
+        getCachedOrFetch('purchases', Purchase),
+        getCachedOrFetch('purchaseReceives', PurchaseReceive),
+        getCachedOrFetch('customers', Customer),
+        getCachedOrFetch('warehouses', Warehouse),
+        getCachedOrFetch('insurancePayments', InsurancePayment),
+        getCachedOrFetch('cnfPayments', CnFPayment),
+        getCachedOrFetch('deposits', Deposit),
+        getCachedOrFetch('withdrawals', Withdrawal),
+        getCachedOrFetch('fund-transfers', FundTransfer)
+      ]);
 
     // Calculate detailed pending approval counts (only true 'requested' or 'edit_requested' entries)
     let countPaymentCollection = 0;
@@ -1576,7 +1613,9 @@ apiRouter.get('/api/pending-indicators', async (req, res) => {
       counts
     };
 
-    memoryCache.pendingIndicators = result;
+    return result;
+    });
+
     memoryCache.pendingTimestamp = Date.now();
     res.json(result);
   } catch (err) {
@@ -3813,18 +3852,16 @@ apiRouter.put('/api/stock/:id', async (req, res) => {
 
 apiRouter.get('/api/stock', async (req, res) => {
   try {
-    if (req.query._t || req.query._nocache) {
-      memoryCache.stock = null;
+    if (req.query._nocache) {
+      clearCacheKey('stock');
     }
-    if (memoryCache.stock) {
-      return res.json(memoryCache.stock);
-    }
-    const stock = await Stock.find().sort({ createdAt: -1 }).lean();
-    const decrypted = stock.map(r => {
-      let d = decryptRecordWithUnwrap(r.data);
-      return { ...d, _id: r._id, createdAt: d?.createdAt || r.createdAt };
+    const decrypted = await coalesceCachedFetch('stock', async () => {
+      const stock = await Stock.find().sort({ createdAt: -1 }).lean();
+      return stock.map(r => {
+        let d = decryptRecordWithUnwrap(r.data);
+        return { ...d, _id: r._id, createdAt: d?.createdAt || r.createdAt };
+      });
     });
-    memoryCache.stock = decrypted;
     res.json(decrypted);
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -4233,15 +4270,16 @@ apiRouter.put('/api/products/:id', async (req, res) => {
 
 apiRouter.get('/api/products', async (req, res) => {
   try {
-    if (memoryCache.products && !req.query._t && !req.query._nocache) {
-      return res.json(memoryCache.products);
+    if (req.query._nocache) {
+      clearCacheKey('products');
     }
-    const records = await Product.find().sort({ createdAt: -1 }).lean();
-    const decrypted = records.map(r => {
-      const d = decryptData(r.data);
-      return { ...d, _id: r._id, createdAt: r.createdAt };
+    const decrypted = await coalesceCachedFetch('products', async () => {
+      const records = await Product.find().sort({ createdAt: -1 }).lean();
+      return records.map(r => {
+        const d = decryptData(r.data);
+        return { ...d, _id: r._id, createdAt: r.createdAt };
+      });
     });
-    memoryCache.products = decrypted;
     res.json(decrypted);
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -4772,35 +4810,33 @@ apiRouter.put('/api/warehouses/:id', async (req, res) => {
 
 apiRouter.get('/api/warehouses', async (req, res) => {
   try {
-    if (req.query._t || req.query._nocache) {
-      memoryCache.warehouses = null;
+    if (req.query._nocache) {
+      clearCacheKey('warehouses');
     }
-    if (memoryCache.warehouses) {
-      return res.json(memoryCache.warehouses);
-    }
-    const records = await Warehouse.find().sort({ createdAt: -1 }).lean();
-    const decrypted = records.map(r => {
-      let d = decryptData(r.data);
-      let attempts = 0;
-      while (attempts < 5) {
-        if (typeof d === 'string') {
-          try {
-            const sub = decryptData(d);
-            if (sub) d = sub; else break;
-          } catch (e) { break; }
-        } else if (d && typeof d === 'object' && d.data && typeof d.data === 'string') {
-          try {
-            const sub = decryptData(d.data);
-            if (sub) d = sub; else break;
-          } catch (e) { break; }
-        } else {
-          break;
+    const decrypted = await coalesceCachedFetch('warehouses', async () => {
+      const records = await Warehouse.find().sort({ createdAt: -1 }).lean();
+      return records.map(r => {
+        let d = decryptData(r.data);
+        let attempts = 0;
+        while (attempts < 5) {
+          if (typeof d === 'string') {
+            try {
+              const sub = decryptData(d);
+              if (sub) d = sub; else break;
+            } catch (e) { break; }
+          } else if (d && typeof d === 'object' && d.data && typeof d.data === 'string') {
+            try {
+              const sub = decryptData(d.data);
+              if (sub) d = sub; else break;
+            } catch (e) { break; }
+          } else {
+            break;
+          }
+          attempts++;
         }
-        attempts++;
-      }
-      return { ...(typeof d === 'object' ? d : {}), _id: r._id, createdAt: r.createdAt };
+        return { ...(typeof d === 'object' ? d : {}), _id: r._id, createdAt: r.createdAt };
+      });
     });
-    memoryCache.warehouses = decrypted;
     res.json(decrypted);
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -5931,15 +5967,16 @@ apiRouter.post('/api/returns', async (req, res) => {
 
 apiRouter.get('/api/returns', async (req, res) => {
   try {
-    if (memoryCache.returns && !req.query._t && !req.query._nocache) {
-      return res.json(memoryCache.returns);
+    if (req.query._nocache) {
+      clearCacheKey('returns');
     }
-    const records = await Return.find().sort({ createdAt: -1 });
-    const decrypted = records.map(r => {
-      const d = decryptData(r.data);
-      return { ...d, _id: r._id, createdAt: r.createdAt };
+    const decrypted = await coalesceCachedFetch('returns', async () => {
+      const records = await Return.find().sort({ createdAt: -1 }).lean();
+      return records.map(r => {
+        const d = decryptData(r.data);
+        return { ...d, _id: r._id, createdAt: r.createdAt };
+      });
     });
-    memoryCache.returns = decrypted;
     res.json(decrypted);
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -6212,12 +6249,16 @@ async function getLiveBankWebRates(forceRefresh = false) {
 
 apiRouter.get('/api/bank-dollar-rates', async (req, res) => {
   try {
-    // Ensure MongoDB has previous day records available so previousRate is always accurate
-    await ensureHistoricalBankRates();
-
     const forceRefresh = req.query.refresh === 'true';
-    const liveRates = await getLiveBankWebRates(forceRefresh);
-    const todayDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
+    if (forceRefresh) {
+      clearCacheKey('bankDollarRates');
+    }
+    const result = await coalesceCachedFetch('bankDollarRates', async () => {
+      // Ensure MongoDB has previous day records available so previousRate is always accurate
+      await ensureHistoricalBankRates();
+
+      const liveRates = await getLiveBankWebRates(forceRefresh);
+      const todayDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date());
 
     // Helper to filter out foreign non-BD banks (e.g. ICICI, Jammu & Kashmir Bank, etc.)
     const isForeignBank = (name = '') => {
@@ -6453,6 +6494,9 @@ apiRouter.get('/api/bank-dollar-rates', async (req, res) => {
         }
       }
     }
+
+      return result;
+    });
 
     res.json(result);
   } catch (err) {

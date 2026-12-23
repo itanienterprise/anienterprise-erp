@@ -173,6 +173,18 @@ export const removeSecureItem = async (key) => {
  * Fast native AES-GCM allows bulk decryption of all datasets in under 10 ms.
  */
 export const getAllSecureItems = async () => {
+    const entries = await getAllSecureItemsWithMeta();
+    const result = {};
+    for (const [k, v] of Object.entries(entries)) {
+        result[k] = v.data;
+    }
+    return result;
+};
+
+/**
+ * Retrieves all stored entries with their persisted timestamps (key -> { data, timestamp }).
+ */
+export const getAllSecureItemsWithMeta = async () => {
     const result = {};
     if (!isIndexedDBSupported()) return result;
 
@@ -205,7 +217,10 @@ export const getAllSecureItems = async () => {
                         keyObj,
                         record.ciphertext
                     );
-                    result[record.key] = JSON.parse(decoder.decode(decryptedBytes));
+                    result[record.key] = {
+                        data: JSON.parse(decoder.decode(decryptedBytes)),
+                        timestamp: typeof record.timestamp === 'number' ? record.timestamp : Date.now()
+                    };
                 } catch (_) {}
             }
         }));

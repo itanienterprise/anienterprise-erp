@@ -1258,7 +1258,7 @@ const SaleManagement = ({
         const debouncedFetchSales = () => {
             if (salesTimer) clearTimeout(salesTimer);
             salesTimer = setTimeout(() => {
-                fetchSales();
+                fetchSales(true);
                 if (refreshPendingIndicators) refreshPendingIndicators();
             }, 300);
         };
@@ -1444,7 +1444,7 @@ const SaleManagement = ({
     }, [showForm, editingId, saleType, allSalesRecords]);
     */
 
-    async function fetchSales() {
+    async function fetchSales(force = false) {
         const filterSalesList = (records) => {
             return (records || []).filter(s => {
                 const sTypeLow = (s.saleType || '').toLowerCase().trim();
@@ -1471,14 +1471,25 @@ const SaleManagement = ({
         };
 
         const cached = queryClient.getQueryData(QUERY_KEYS.sales);
-        if (cached && cached.length > 0 && (!allSalesRecords || allSalesRecords.length === 0)) {
+        const queryState = queryClient.getQueryState(QUERY_KEYS.sales);
+        const isFresh = !force && !queryState?.isInvalidated && queryState?.dataUpdatedAt &&
+            (Date.now() - queryState.dataUpdatedAt < 1000 * 60 * 5);
+
+        if (cached && cached.length > 0) {
             const dedupedCached = deduplicateSales(cached);
             setAllSalesRecords(dedupedCached);
             setSales(deduplicateSales(filterSalesList(dedupedCached)));
+            if (isFresh) {
+                setIsLoading(false);
+                return;
+            }
         }
         try {
-            const res = await axios.get(`${API_BASE_URL}/api/sales?_t=${Date.now()}`);
-            const rawSales = Array.isArray(res.data) ? res.data : [];
+            const rawSales = await queryClient.fetchQuery({
+                queryKey: QUERY_KEYS.sales,
+                staleTime: force ? 0 : 1000 * 60 * 5,
+                queryFn: () => axios.get(`${API_BASE_URL}/api/sales`).then(r => Array.isArray(r.data) ? r.data : [])
+            });
             const now = Date.now();
             const decryptedSales = deduplicateSales(rawSales.map(s => {
                 const sId = String(s._id || s.id || '');
@@ -1533,22 +1544,29 @@ const SaleManagement = ({
             console.error('Error fetching products:', error);
         }
     };
+    const ensureDecryptedList = (rawList) => {
+        const list = Array.isArray(rawList) ? rawList : [];
+        if (!list.some(item => item && typeof item.data === 'string')) {
+            return list;
+        }
+        return list.map(item => {
+            if (!item || typeof item.data !== 'string') return item;
+            let d = decryptData(item.data);
+            if (typeof d === 'string') { try { d = decryptData(d); } catch (e) { } }
+            if (d && typeof d === 'object' && d.data && typeof d.data === 'string') {
+                try { d = decryptData(d.data); } catch (e) { }
+            }
+            return d && typeof d === 'object' ? { ...d, _id: item._id } : item;
+        });
+    };
+
     async function fetchWarehouses() {
         try {
             const response = await queryClient.fetchQuery({
                 queryKey: ['rawWarehouses'],
                 queryFn: () => axios.get(`${API_BASE_URL}/api/warehouses`).then(r => Array.isArray(r.data) ? r.data : [])
             });
-            const list = Array.isArray(response) ? response : [];
-            const decrypted = list.map(item => {
-                let d = item.data ? decryptData(item.data) : item;
-                if (typeof d === 'string') { try { d = decryptData(d); } catch (e) { } }
-                if (d && typeof d === 'object' && d.data && typeof d.data === 'string') {
-                    try { d = decryptData(d.data); } catch (e) { }
-                }
-                return d && typeof d === 'object' ? { ...d, _id: item._id } : item;
-            });
-            setWarehouses(decrypted);
+            setWarehouses(ensureDecryptedList(response));
         } catch (error) {
             console.error('Error fetching warehouses:', error);
         }
@@ -1556,17 +1574,11 @@ const SaleManagement = ({
 
     async function fetchStockRecords() {
         try {
-            const response = await axios.get(`${API_BASE_URL}/api/stock`);
-            const list = Array.isArray(response.data) ? response.data : [];
-            const decrypted = list.map(item => {
-                let d = item.data ? decryptData(item.data) : item;
-                if (typeof d === 'string') { try { d = decryptData(d); } catch (e) { } }
-                if (d && typeof d === 'object' && d.data && typeof d.data === 'string') {
-                    try { d = decryptData(d.data); } catch (e) { }
-                }
-                return d && typeof d === 'object' ? { ...d, _id: item._id } : item;
+            const list = await queryClient.fetchQuery({
+                queryKey: QUERY_KEYS.stock,
+                queryFn: () => axios.get(`${API_BASE_URL}/api/stock`).then(r => Array.isArray(r.data) ? r.data : [])
             });
-            setStockRecords(decrypted);
+            setStockRecords(ensureDecryptedList(list));
             fetchStockBaseline();
         } catch (error) {
             console.error('Error fetching stock records:', error);
@@ -1575,16 +1587,11 @@ const SaleManagement = ({
 
     async function fetchDamagesRecords() {
         try {
-            const response = await axios.get(`${API_BASE_URL}/api/damages`);
-            const list = Array.isArray(response.data) ? response.data : [];
-            const decrypted = list.map(item => {
-                let d = item.data ? decryptData(item.data) : item;
-                if (typeof d === 'string') { try { d = decryptData(d); } catch (e) { } }
-                if (d && typeof d === 'object' && d.data && typeof d.data === 'string') {
-                    try { d = decryptData(d.data); } catch (e) { }
-                }
-                return d && typeof d === 'object' ? { ...d, _id: item._id } : item;
+            const list = await queryClient.fetchQuery({
+                queryKey: QUERY_KEYS.damages,
+                queryFn: () => axios.get(`${API_BASE_URL}/api/damages`).then(r => Array.isArray(r.data) ? r.data : [])
             });
+            const decrypted = ensureDecryptedList(list);
             setDamagesRecords(decrypted);
         } catch (error) {
             console.error('Error fetching damages records:', error);
@@ -9502,4 +9509,4 @@ const ConfirmModal = ({ isOpen, onClose, onConfirm, title, message, type = 'dang
     );
 };
 
-export default SaleManagement;
+export default React.memo(SaleManagement);

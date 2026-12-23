@@ -1,5 +1,5 @@
 import axios from 'axios';
-import { encryptData, decryptData, generateSignature } from './encryption';
+import { encryptData, decryptData, decryptDataAsync, generateSignature } from './encryption';
 
 export const sanitizeServerUrl = (url) => {
     if (!url) return '';
@@ -186,14 +186,14 @@ axios.interceptors.request.use((config) => {
 });
 
 /**
- * Response Interceptor: Automatically decrypts the payload.
+ * Response Interceptor: Automatically decrypts the payload (large payloads offloaded to Web Worker).
  */
-axios.interceptors.response.use((response) => {
+axios.interceptors.response.use(async (response) => {
     if (typeof response.data === 'string' && response.data.trim().startsWith('<')) {
         return Promise.reject(new Error('Server returned an invalid HTML response instead of JSON. Please check backend server status.'));
     }
     if (response.data && response.data.payload) {
-        const decrypted = decryptData(response.data.payload);
+        const decrypted = await decryptDataAsync(response.data.payload);
         response.data = decrypted;
     }
     return response;
@@ -279,7 +279,7 @@ const secureFetch = async (url, options = {}) => {
         try {
             const data = await originalJson();
             if (data && data.payload) {
-                return decryptData(data.payload);
+                return await decryptDataAsync(data.payload);
             }
             return data;
         } catch (err) {

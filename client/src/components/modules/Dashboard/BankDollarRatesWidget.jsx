@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import axios from '../../../utils/api';
 import { API_BASE_URL } from '../../../utils/helpers';
 import { getSocket } from '../../../utils/socket';
+import { queryClient } from '../../../utils/queryClient';
 import { hasPermission } from '../../../utils/permissionHelper';
 import BankLogo from '../Bank/BankLogo';
 import { RefreshIcon } from '../../Icons';
@@ -100,14 +101,19 @@ const BankDollarRatesWidget = ({ currentUser: propUser, onNavigate, className = 
   }, [currentUser]);
 
   const [ratesData, setRatesData] = useState(() => {
+    const qCached = queryClient.getQueryData(['bank-dollar-rates']);
+    if (Array.isArray(qCached) && qCached.length > 0) return qCached;
     try {
       const saved = localStorage.getItem('bank_dollar_rates_cache');
-      return saved ? JSON.parse(saved) : [];
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed : [];
     } catch (e) {
       return [];
     }
   });
   const [isLoading, setIsLoading] = useState(() => {
+    const qCached = queryClient.getQueryData(['bank-dollar-rates']);
+    if (Array.isArray(qCached) && qCached.length > 0) return false;
     try {
       const saved = localStorage.getItem('bank_dollar_rates_cache');
       return !saved || JSON.parse(saved).length === 0;
@@ -143,10 +149,14 @@ const BankDollarRatesWidget = ({ currentUser: propUser, onNavigate, className = 
   const [draggedIdx, setDraggedIdx] = useState(null);
   const [editableRates, setEditableRates] = useState(() => {
     try {
-      const saved = localStorage.getItem('bank_dollar_rates_cache');
-      const list = saved ? JSON.parse(saved) : [];
+      const qCached = queryClient.getQueryData(['bank-dollar-rates']);
+      let list = Array.isArray(qCached) && qCached.length > 0 ? qCached : null;
+      if (!list) {
+        const saved = localStorage.getItem('bank_dollar_rates_cache');
+        list = saved ? JSON.parse(saved) : [];
+      }
       const initial = {};
-      list.forEach(b => {
+      (Array.isArray(list) ? list : []).forEach(b => {
         initial[b.bankName] = {
           todayRate: b.todayRate != null ? String(b.todayRate) : '',
           previousRate: b.previousRate != null ? String(b.previousRate) : ''
@@ -165,8 +175,20 @@ const BankDollarRatesWidget = ({ currentUser: propUser, onNavigate, className = 
     hasCachedRatesRef.current = ratesData.length > 0;
   }, [ratesData]);
 
-  const fetchRates = useCallback(async (refresh = false) => {
+  const fetchRates = useCallback(async (refresh = false, forceNetwork = false) => {
     try {
+      if (!refresh && !forceNetwork) {
+        const qCached = queryClient.getQueryData(['bank-dollar-rates']);
+        const qState = queryClient.getQueryState(['bank-dollar-rates']);
+        const isFresh = !qState?.isInvalidated && qState?.dataUpdatedAt &&
+          (Date.now() - qState.dataUpdatedAt < 1000 * 60 * 5);
+        if (Array.isArray(qCached) && qCached.length > 0 && isFresh) {
+          setRatesData(qCached);
+          setIsLoading(false);
+          return;
+        }
+      }
+
       if (refresh) setIsSyncing(true);
       else if (!hasCachedRatesRef.current) setIsLoading(true);
 
@@ -175,10 +197,15 @@ const BankDollarRatesWidget = ({ currentUser: propUser, onNavigate, className = 
       if (Array.isArray(res.data)) {
         // Exclude any non-BD banks
         const bdOnly = res.data.filter(r => !isForeignBank(r.bankName));
-        setRatesData(bdOnly);
-        try {
-          localStorage.setItem('bank_dollar_rates_cache', JSON.stringify(bdOnly));
-        } catch (e) {}
+        if (bdOnly.length > 0 || !hasCachedRatesRef.current) {
+          setRatesData(bdOnly);
+        }
+        if (bdOnly.length > 0) {
+          queryClient.setQueryData(['bank-dollar-rates'], bdOnly);
+          try {
+            localStorage.setItem('bank_dollar_rates_cache', JSON.stringify(bdOnly));
+          } catch (e) {}
+        }
 
         const syncTime = bdOnly[0]?.lastUpdated || new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
         setLastSyncTime(syncTime);
@@ -205,7 +232,7 @@ const BankDollarRatesWidget = ({ currentUser: propUser, onNavigate, className = 
   }, []);
 
   useEffect(() => {
-    fetchRates();
+    fetchRates(false, false);
   }, [fetchRates]);
 
   // Real-time socket sync with debounce to prevent socket storms
@@ -218,7 +245,8 @@ const BankDollarRatesWidget = ({ currentUser: propUser, onNavigate, className = 
         const now = Date.now();
         if (now - lastSocketSyncRef.current < 4000) return;
         lastSocketSyncRef.current = now;
-        fetchRates(false);
+        queryClient.invalidateQueries({ queryKey: ['bank-dollar-rates'] });
+        fetchRates(false, true);
       }
     };
     socket.on('data_updated', handler);
@@ -232,10 +260,11 @@ const BankDollarRatesWidget = ({ currentUser: propUser, onNavigate, className = 
     try {
       setIsSyncing(true);
       await axios.post(`${API_BASE_URL}/api/bank-dollar-rates/sync`);
-      await fetchRates(false);
+      queryClient.invalidateQueries({ queryKey: ['bank-dollar-rates'] });
+      await fetchRates(false, true);
     } catch (err) {
       console.warn('Bank rate sync error:', err);
-      await fetchRates(true);
+      await fetchRates(true, true);
     } finally {
       setIsSyncing(false);
     }
@@ -349,7 +378,8 @@ const BankDollarRatesWidget = ({ currentUser: propUser, onNavigate, className = 
       });
       setSaveSuccessBank(bankName);
       setTimeout(() => setSaveSuccessBank(null), 2500);
-      await fetchRates(false);
+      queryClient.invalidateQueries({ queryKey: ['bank-dollar-rates'] });
+      await fetchRates(false, true);
     } catch (err) {
       alert('Failed to update rate: ' + (err.response?.data?.message || err.message));
     } finally {
@@ -362,7 +392,8 @@ const BankDollarRatesWidget = ({ currentUser: propUser, onNavigate, className = 
     try {
       setSavingBank(bankName);
       await axios.post(`${API_BASE_URL}/api/bank-dollar-rates/reset`, { bankName });
-      await fetchRates(false);
+      queryClient.invalidateQueries({ queryKey: ['bank-dollar-rates'] });
+      await fetchRates(false, true);
     } catch (err) {
       console.warn('Failed to reset rate:', err);
     } finally {

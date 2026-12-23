@@ -1,5 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
-import { setSecureItem, getSecureItem, removeSecureItem, clearSecureStorage, getAllSecureItems } from './secureStorage';
+import { setSecureItem, getSecureItem, removeSecureItem, clearSecureStorage, getAllSecureItems, getAllSecureItemsWithMeta } from './secureStorage';
 
 export const queryClient = new QueryClient({
     defaultOptions: {
@@ -66,7 +66,10 @@ const persistQueryDataDebounced = (storageKey, data) => {
 };
 
 // Automatically subscribe to TanStack Query Cache updates to persist data encrypted in IndexedDB
+let isHydrating = false;
+
 queryClient.getQueryCache().subscribe((event) => {
+    if (isHydrating) return;
     if (event.type === 'updated') {
         const query = event.query;
         if (query && query.queryKey && query.state.status === 'success' && query.state.data !== undefined) {
@@ -83,33 +86,52 @@ queryClient.getQueryCache().subscribe((event) => {
 });
 
 let hydrationPromise = null;
+let cacheHydrated = false;
+
+export const isCacheHydrated = () => cacheHydrated;
+
+export const waitForHydration = () => hydrateQueryCache();
 
 /**
  * Rehydrates all cached queries from encrypted IndexedDB into QueryClient memory.
- * Runs instantly on page load/refresh.
+ * Runs instantly on page load/refresh and preserves original timestamps so fresh
+ * entries skip redundant network refetches while older entries refresh in background.
  */
 export const hydrateQueryCache = () => {
     if (hydrationPromise) return hydrationPromise;
 
     hydrationPromise = (async () => {
         try {
-            const allItems = await getAllSecureItems();
+            const allItems = await getAllSecureItemsWithMeta();
             let count = 0;
-            for (const [sKey, data] of Object.entries(allItems)) {
-                if (sKey.startsWith(QUERY_PREFIX) && data !== undefined && data !== null) {
-                    const qKey = deserializeKey(sKey);
-                    if (qKey) {
-                        queryClient.setQueryData(qKey, data);
-                        count++;
+            isHydrating = true;
+            try {
+                for (const [sKey, entry] of Object.entries(allItems)) {
+                    const data = entry?.data;
+                    const timestamp = entry?.timestamp;
+                    if (sKey.startsWith(QUERY_PREFIX) && data !== undefined && data !== null) {
+                        const qKey = deserializeKey(sKey);
+                        if (qKey) {
+                            // Do not overwrite fresher data that may already be in memory
+                            const existingState = queryClient.getQueryState(qKey);
+                            if (!existingState?.dataUpdatedAt || (timestamp && timestamp > existingState.dataUpdatedAt)) {
+                                queryClient.setQueryData(qKey, data, timestamp ? { updatedAt: timestamp } : undefined);
+                                count++;
+                            }
+                        }
                     }
                 }
+            } finally {
+                isHydrating = false;
             }
             if (count > 0) {
                 console.log(`[QueryClient] Successfully rehydrated ${count} cached datasets instantly from secure storage.`);
             }
+            cacheHydrated = true;
             return count;
         } catch (err) {
             console.error('[QueryClient] Hydration error:', err);
+            cacheHydrated = true;
             return 0;
         }
     })();
@@ -156,5 +178,6 @@ export const clearPersistentQueryCache = async () => {
     queryClient.clear();
     await clearSecureStorage();
     hydrationPromise = null;
+    cacheHydrated = false;
     console.log('[QueryClient] Secure cache completely cleared.');
 };

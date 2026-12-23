@@ -582,7 +582,10 @@ const OrderManagement = ({
         if (socket) {
             socket.on('data_updated', handleRealtimeUpdate);
         }
-        const onCustomEvent = (e) => handleRealtimeUpdate(e?.detail);
+        const onCustomEvent = (e) => {
+            if (e?.detail?._fromApp && socket?.connected) return;
+            handleRealtimeUpdate(e?.detail);
+        };
         window.addEventListener('erp_data_updated', onCustomEvent);
 
         const pollTimer = setInterval(() => {
@@ -611,21 +614,29 @@ const OrderManagement = ({
         }
     };
 
+    const ensureDecryptedList = (rawList) => {
+        const list = Array.isArray(rawList) ? rawList : [];
+        if (!list.some(item => item && typeof item.data === 'string')) {
+            return list;
+        }
+        return list.map(item => {
+            if (!item || typeof item.data !== 'string') return item;
+            let d = decryptData(item.data);
+            if (typeof d === 'string') { try { d = decryptData(d); } catch (e) { } }
+            if (d && typeof d === 'object' && d.data && typeof d.data === 'string') {
+                try { d = decryptData(d.data); } catch (e) { }
+            }
+            return d && typeof d === 'object' ? { ...d, _id: item._id } : item;
+        });
+    };
+
     const fetchWarehouses = async () => {
         try {
             const list = await queryClient.fetchQuery({
                 queryKey: ['warehouses'],
                 queryFn: () => axios.get(`${API_BASE_URL}/api/warehouses`).then(r => Array.isArray(r.data) ? r.data : [])
             });
-            const decrypted = (Array.isArray(list) ? list : []).map(item => {
-                let d = item.data ? decryptData(item.data) : item;
-                if (typeof d === 'string') { try { d = decryptData(d); } catch (e) { } }
-                if (d && typeof d === 'object' && d.data && typeof d.data === 'string') {
-                    try { d = decryptData(d.data); } catch (e) { }
-                }
-                return d && typeof d === 'object' ? { ...d, _id: item._id } : item;
-            });
-            setWarehouses(decrypted);
+            setWarehouses(ensureDecryptedList(list));
         } catch (err) {
             console.error('Error fetching warehouses:', err);
         }
@@ -637,15 +648,7 @@ const OrderManagement = ({
                 queryKey: ['stock'],
                 queryFn: () => axios.get(`${API_BASE_URL}/api/stock`).then(r => Array.isArray(r.data) ? r.data : [])
             });
-            const decrypted = (Array.isArray(list) ? list : []).map(item => {
-                let d = item.data ? decryptData(item.data) : item;
-                if (typeof d === 'string') { try { d = decryptData(d); } catch (e) { } }
-                if (d && typeof d === 'object' && d.data && typeof d.data === 'string') {
-                    try { d = decryptData(d.data); } catch (e) { }
-                }
-                return d && typeof d === 'object' ? { ...d, _id: item._id } : item;
-            });
-            setStockRecords(decrypted);
+            setStockRecords(ensureDecryptedList(list));
         } catch (err) {
             console.error('Error fetching stock records:', err);
         }
@@ -657,15 +660,7 @@ const OrderManagement = ({
                 queryKey: ['damages'],
                 queryFn: () => axios.get(`${API_BASE_URL}/api/damages`).then(r => Array.isArray(r.data) ? r.data : [])
             });
-            const decrypted = (Array.isArray(list) ? list : []).map(item => {
-                let d = item.data ? decryptData(item.data) : item;
-                if (typeof d === 'string') { try { d = decryptData(d); } catch (e) { } }
-                if (d && typeof d === 'object' && d.data && typeof d.data === 'string') {
-                    try { d = decryptData(d.data); } catch (e) { }
-                }
-                return d && typeof d === 'object' ? { ...d, _id: item._id } : item;
-            });
-            setDamagesRecords(decrypted);
+            setDamagesRecords(ensureDecryptedList(list));
         } catch (err) {
             console.error('Error fetching damages records:', err);
         }
@@ -677,15 +672,7 @@ const OrderManagement = ({
                 queryKey: ['lc-management'],
                 queryFn: () => axios.get(`${API_BASE_URL}/api/lc-management`).then(r => Array.isArray(r.data) ? r.data : [])
             });
-            const decrypted = (Array.isArray(list) ? list : []).map(item => {
-                let d = item.data ? decryptData(item.data) : item;
-                if (typeof d === 'string') { try { d = decryptData(d); } catch (e) { } }
-                if (d && typeof d === 'object' && d.data && typeof d.data === 'string') {
-                    try { d = decryptData(d.data); } catch (e) { }
-                }
-                return d && typeof d === 'object' ? { ...d, _id: item._id } : item;
-            });
-            setLcRecords(decrypted);
+            setLcRecords(ensureDecryptedList(list));
         } catch (err) {
             console.error('Error fetching LC records in OrderManagement:', err);
         }
@@ -2483,6 +2470,7 @@ const OrderManagement = ({
                 brandEntries.forEach(be => {
                     const bName = (be.brand || be.brandName || '').trim().toLowerCase();
                     const wName = (be.warehouseName || be.warehouse || '').trim().toLowerCase();
+                    const lcNo = ((be.lcNo !== undefined && be.lcNo !== null) ? be.lcNo : (si.lcNo || s.lcNo || '')).toString().trim();
                     const pktSize = parseFloat(be.packetSize) || parseFloat(si.packetSize) || 30;
                     const dQty = parseFloat(be.quantity || be.qty || 0);
                     const dBag = parseFloat(be.bag || be.packet || 0);
@@ -2494,6 +2482,7 @@ const OrderManagement = ({
                             pName,
                             bName,
                             wName,
+                            lcNo,
                             qty,
                             bag,
                             pktSize,
@@ -2518,6 +2507,7 @@ const OrderManagement = ({
             (item.brandEntries || []).forEach((b, entryIdx) => {
                 const bName = (b.brandName || b.brand || '').trim().toLowerCase();
                 const wName = (b.warehouseName || b.warehouse || '').trim().toLowerCase();
+                const lcNo = ((b.lcNo !== undefined && b.lcNo !== null) ? b.lcNo : (item.lcNo || order.lcNo || '')).toString().trim();
                 const pktSize = parseFloat(b.packetSize) || parseFloat(item.packetSize) || 30;
                 const orderedQty = parseFloat(b.quantity || b.qty || 0) || (parseFloat(b.bag || b.packet || 0) * pktSize);
                 const orderedBag = parseFloat(b.bag || b.packet || 0) || (pktSize > 0 ? orderedQty / pktSize : 0);
@@ -2532,12 +2522,63 @@ const OrderManagement = ({
                     pName,
                     bName,
                     wName,
+                    lcNo,
                     pktSize,
                     orderedQty,
                     orderedBag,
                     allocatedQty: 0,
                     allocatedBag: 0
                 });
+            });
+        });
+
+        // Pass 0: Match by (product, brand, LC, warehouse) first so deliveries go to their exact LC
+        orderEntries.forEach(entry => {
+            if (isPlaceholderLc(entry.lcNo)) return;
+            const neededQty = entry.orderedQty - entry.allocatedQty;
+            if (neededQty <= 0) return;
+
+            deliveredLines.forEach(d => {
+                if (isPlaceholderLc(d.lcNo)) return;
+                const lcMatched = isLcMatch(d.lcNo, entry.lcNo) || isLcMatch(entry.lcNo, d.lcNo);
+                if (lcMatched && d.pName === entry.pName && d.bName === entry.bName && (d.wName === entry.wName || !d.wName || !entry.wName)) {
+                    const availQty = d.qty - d.consumedQty;
+                    if (availQty > 0) {
+                        const takeQty = Math.min(availQty, entry.orderedQty - entry.allocatedQty);
+                        entry.allocatedQty += takeQty;
+                        d.consumedQty += takeQty;
+
+                        const availBag = d.bag - d.consumedBag;
+                        const takeBag = Math.min(availBag, entry.orderedBag - entry.allocatedBag);
+                        entry.allocatedBag += takeBag;
+                        d.consumedBag += takeBag;
+                    }
+                }
+            });
+        });
+
+        // Pass 0b: Match by (product, brand, LC) regardless of warehouse
+        orderEntries.forEach(entry => {
+            if (isPlaceholderLc(entry.lcNo)) return;
+            const neededQty = entry.orderedQty - entry.allocatedQty;
+            if (neededQty <= 0) return;
+
+            deliveredLines.forEach(d => {
+                if (isPlaceholderLc(d.lcNo)) return;
+                const lcMatched = isLcMatch(d.lcNo, entry.lcNo) || isLcMatch(entry.lcNo, d.lcNo);
+                if (lcMatched && d.pName === entry.pName && d.bName === entry.bName) {
+                    const availQty = d.qty - d.consumedQty;
+                    if (availQty > 0) {
+                        const takeQty = Math.min(availQty, entry.orderedQty - entry.allocatedQty);
+                        entry.allocatedQty += takeQty;
+                        d.consumedQty += takeQty;
+
+                        const availBag = d.bag - d.consumedBag;
+                        const takeBag = Math.min(availBag, entry.orderedBag - entry.allocatedBag);
+                        entry.allocatedBag += takeBag;
+                        d.consumedBag += takeBag;
+                    }
+                }
             });
         });
 
@@ -5709,4 +5750,4 @@ const ConfirmModal = ({ isOpen, onClose, onConfirm, title, message, type = 'dang
     );
 };
 
-export default OrderManagement;
+export default React.memo(OrderManagement);

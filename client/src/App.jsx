@@ -11,7 +11,7 @@ import {
 import { encryptData, decryptData } from './utils/encryption';
 import { API_BASE_URL, formatDate, parseDate, SortIcon } from './utils/helpers';
 import CustomDatePicker from './components/shared/CustomDatePicker';
-import { queryClient, hydrateQueryCache, clearPersistentQueryCache } from './utils/queryClient';
+import { queryClient, hydrateQueryCache, clearPersistentQueryCache, isCacheHydrated, waitForHydration } from './utils/queryClient';
 import { safeStorage, cleanStorageQuota, sanitizeUserForStorage } from './utils/storageHelper';
 import { getSecureItem, setSecureItem, removeSecureItem } from './utils/secureStorage';
 import { QUERY_KEYS } from './hooks/useQueries';
@@ -128,6 +128,16 @@ function App() {
     const savedUser = isRemembered ? localStorage.getItem('currentUser') : sessionStorage.getItem('currentUser');
     return !savedUser || (!isRemembered && !hasTabSession);
   });
+  const [isCacheReady, setIsCacheReady] = useState(() => isCacheHydrated());
+
+  useEffect(() => {
+    if (isCacheReady) return;
+    let cancelled = false;
+    waitForHydration().finally(() => {
+      if (!cancelled) setIsCacheReady(true);
+    });
+    return () => { cancelled = true; };
+  }, [isCacheReady]);
   const [showProfile, setShowProfile] = useState(false);
   const [darkMode, setDarkMode] = useState(() => {
     try {
@@ -1662,6 +1672,7 @@ function App() {
   }, []);
 
   useEffect(() => {
+    if (!isCacheReady) return;
     setSelectedItems(new Set());
     setEditingId(null);
     localStorage.setItem('currentView', currentView);
@@ -1712,7 +1723,7 @@ function App() {
       fetchWarehouses();
     }
 
-  }, [currentView]);
+  }, [currentView, isCacheReady]);
 
 
   useEffect(() => {
@@ -2259,15 +2270,17 @@ function App() {
       setIsLoading(true);
     }
     try {
-      const cacheBuster = `_t=${Date.now()}`;
       const [rawStock] = await Promise.all([
-        axios.get(`${API_BASE_URL}/api/stock?${cacheBuster}`)
-          .then(r => Array.isArray(r.data) ? r.data : [])
-          .catch(() => queryClient.getQueryData(QUERY_KEYS.stock) || []),
+        queryClient.fetchQuery({
+          queryKey: QUERY_KEYS.stock,
+          staleTime: force ? 0 : 1000 * 60 * 5,
+          queryFn: () => axios.get(`${API_BASE_URL}/api/stock`)
+            .then(r => Array.isArray(r.data) ? r.data : [])
+        }).catch(() => queryClient.getQueryData(QUERY_KEYS.stock) || []),
         fetchStockBaseline()
       ]);
-      queryClient.setQueryData(QUERY_KEYS.stock, rawStock);
       setAllStockRecords(rawStock);
+      return rawStock;
     } catch (error) {
       console.error('Error fetching stock:', error);
     } finally {
@@ -2369,19 +2382,24 @@ function App() {
       return preloadedData;
     }
     const cached = queryClient.getQueryData(QUERY_KEYS.sales);
+    const queryState = queryClient.getQueryState(QUERY_KEYS.sales);
     if (cached && cached.length > 0) {
       setSalesRecords(cached);
-      const isFresh = queryClient.getQueryState(QUERY_KEYS.sales)?.dataUpdatedAt &&
-        (Date.now() - queryClient.getQueryState(QUERY_KEYS.sales).dataUpdatedAt < 1000 * 60 * 5);
+      const isFresh = !queryState?.isInvalidated && queryState?.dataUpdatedAt &&
+        (Date.now() - queryState.dataUpdatedAt < 1000 * 60 * 5);
       if (isFresh) {
         return cached;
       }
     }
     try {
-      const response = await axios.get(`${API_BASE_URL}/api/sales`);
-      const data = Array.isArray(response.data) ? response.data : [];
+      const data = await queryClient.fetchQuery({
+        queryKey: QUERY_KEYS.sales,
+        queryFn: async () => {
+          const response = await axios.get(`${API_BASE_URL}/api/sales`);
+          return Array.isArray(response.data) ? response.data : [];
+        }
+      });
       setSalesRecords(data);
-      queryClient.setQueryData(QUERY_KEYS.sales, data);
       return data;
     } catch (error) {
       console.error('Error fetching sales:', error);
@@ -2493,6 +2511,8 @@ function App() {
       }
     };
     window.addEventListener('erp_socket_status', onCustomStatus);
+
+    let stockSyncTimer = null;
 
     const handleDataUpdate = (event) => {
       const { module } = event || {};
@@ -2625,11 +2645,50 @@ function App() {
 
       try {
         if (['stock', 'stock-baseline', 'warehouses', 'warehouse', 'transfer', 'transfers', 'purchase-receives', 'purchase-receive', 'purchasereceive', 'purchasereceives', 'returns', 'return', 'return-product', 'returnproduct', 'cost-of-goods', 'costofgoods', 'cog', 'lc-purchases', 'lc-purchase', 'lcpurchase', 'deal-receives', 'deal-receive', 'dealreceive'].includes(module) || module === 'all') {
-          queryClient.invalidateQueries({ queryKey: ['rawWarehouses'] });
-          queryClient.invalidateQueries({ queryKey: ['warehouses'] });
-          queryClient.invalidateQueries({ queryKey: ['stock'] });
-          if (typeof fetchStockRecords === 'function') fetchStockRecords(true);
-          if (typeof fetchWarehouses === 'function') fetchWarehouses();
+          const stockPayload = event?.payload?.stock;
+          const stockAction = event?.action;
+          const isDirectStockPatch = module === 'stock' && (
+            (stockPayload && (stockAction === 'create' || stockAction === 'update')) ||
+            (stockAction === 'delete' && event?.payload?.id)
+          );
+
+          if (isDirectStockPatch) {
+            if (stockAction === 'delete') {
+              const delId = String(event.payload.id);
+              setAllStockRecords(prev => (prev || []).filter(s => String(s._id || s.id) !== delId));
+              queryClient.setQueryData(QUERY_KEYS.stock, (old = []) =>
+                Array.isArray(old) ? old.filter(s => String(s._id || s.id) !== delId) : []
+              );
+            } else {
+              const sId = String(stockPayload._id || stockPayload.id || '');
+              setAllStockRecords(prev => {
+                const arr = prev || [];
+                const exists = sId && arr.some(s => String(s._id || s.id) === sId);
+                return exists ? arr.map(s => String(s._id || s.id) === sId ? { ...s, ...stockPayload } : s) : [stockPayload, ...arr];
+              });
+              queryClient.setQueryData(QUERY_KEYS.stock, (old = []) => {
+                const arr = Array.isArray(old) ? old : [];
+                const exists = sId && arr.some(s => String(s._id || s.id) === sId);
+                return exists ? arr.map(s => String(s._id || s.id) === sId ? { ...s, ...stockPayload } : s) : [stockPayload, ...arr];
+              });
+            }
+            queryClient.invalidateQueries({ queryKey: ['warehouses'] });
+            if (stockSyncTimer) clearTimeout(stockSyncTimer);
+            stockSyncTimer = setTimeout(() => {
+              stockSyncTimer = null;
+              if (typeof fetchWarehouses === 'function') fetchWarehouses();
+            }, 250);
+          } else {
+            queryClient.invalidateQueries({ queryKey: ['rawWarehouses'] });
+            queryClient.invalidateQueries({ queryKey: ['warehouses'] });
+            queryClient.invalidateQueries({ queryKey: ['stock'] });
+            if (stockSyncTimer) clearTimeout(stockSyncTimer);
+            stockSyncTimer = setTimeout(async () => {
+              stockSyncTimer = null;
+              if (typeof fetchStockRecords === 'function') await fetchStockRecords(true);
+              if (typeof fetchWarehouses === 'function') fetchWarehouses();
+            }, 250);
+          }
         }
       } catch (err) {
         console.warn('Error syncing stock/warehouses in handleDataUpdate:', err);
@@ -2856,6 +2915,7 @@ function App() {
     window.addEventListener('erp_data_updated', onWindowDataUpdate);
 
     return () => {
+      if (stockSyncTimer) clearTimeout(stockSyncTimer);
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
       socket.off('data_updated', handleDataUpdate);
@@ -3689,7 +3749,7 @@ function App() {
     return getGlobalStockData();
   }, [showStockReport, stockRecords, stockFilters, warehouseData, salesRecords, products, damages, activeBaseline, returnsList]);
 
-  if (isCheckingSession) {
+  if (isCheckingSession || !isCacheReady) {
     return (
       <div className="flex items-center justify-center h-screen bg-slate-50">
         <div className="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin"></div>

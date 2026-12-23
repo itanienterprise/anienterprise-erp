@@ -458,20 +458,72 @@ const computeFilteredDamageQty = (damages, { stockFilters, stockSearchQuery, isW
     return total;
 };
 
+// High-speed WeakMap-backed memoization cache for calculateStockData
+// Keyed by exact input array/object references + serialized filters/search so any data change auto-invalidates
+const stockCalcMemoCache = new WeakMap();
+const MAX_MEMO_ENTRIES_PER_REF = 60;
+
+const getRefIdMap = new WeakMap();
+let nextRefId = 1;
+const getObjRefId = (obj) => {
+    if (!obj || (typeof obj !== 'object' && typeof obj !== 'function')) return String(obj);
+    if (Array.isArray(obj) && obj.length === 0) return 'EMPTY_ARR';
+    let id = getRefIdMap.get(obj);
+    if (!id) {
+        id = nextRefId++;
+        getRefIdMap.set(obj, id);
+    }
+    return id;
+};
+
 export const calculateStockData = (stockRecords, stockFilters, stockSearchQuery = '', warehouseData = [], salesRecords = [], products = [], damages = [], activeBaseline = null, returnsList = []) => {
+    const canMemoize = Array.isArray(stockRecords);
+    let refCache = null;
+    let memoKey = '';
+    if (canMemoize) {
+        refCache = stockCalcMemoCache.get(stockRecords);
+        if (!refCache) {
+            refCache = new Map();
+            stockCalcMemoCache.set(stockRecords, refCache);
+        }
+        memoKey = `${getObjRefId(warehouseData)}|${getObjRefId(salesRecords)}|${getObjRefId(products)}|${getObjRefId(damages)}|${getObjRefId(activeBaseline)}|${getObjRefId(returnsList)}|${stockSearchQuery || ''}|${JSON.stringify(stockFilters || {})}`;
+        if (refCache.has(memoKey)) {
+            return refCache.get(memoKey);
+        }
+    }
+
+    const result = _calculateStockDataImpl(stockRecords, stockFilters, stockSearchQuery, warehouseData, salesRecords, products, damages, activeBaseline, returnsList);
+
+    if (canMemoize && refCache) {
+        if (refCache.size >= MAX_MEMO_ENTRIES_PER_REF) {
+            const firstKey = refCache.keys().next().value;
+            refCache.delete(firstKey);
+        }
+        refCache.set(memoKey, result);
+    }
+    return result;
+};
+
+const _calculateStockDataImpl = (stockRecords, stockFilters, stockSearchQuery = '', warehouseData = [], salesRecords = [], products = [], damages = [], activeBaseline = null, returnsList = []) => {
+    // O(1) lookup map for product catalog resolution
+    const catalogNameMap = new Map();
+    if (Array.isArray(products)) {
+        for (let i = 0; i < products.length; i++) {
+            const p = products[i];
+            const canonical = (p.name || p.productName || '').trim();
+            if (!canonical) continue;
+            const pLower = canonical.toLowerCase();
+            if (!catalogNameMap.has(pLower)) catalogNameMap.set(pLower, canonical);
+            const ipLower = (p.ipName || '').trim().toLowerCase();
+            if (ipLower && !catalogNameMap.has(ipLower)) catalogNameMap.set(ipLower, canonical);
+        }
+    }
+
     const resolveCatalogProductName = (rawName) => {
         if (!rawName) return '';
         const norm = String(rawName).trim().toLowerCase();
         if (norm === 'wheat bran' || norm === 'wheat bran (feed grade)') return 'BRAN';
-        if (Array.isArray(products)) {
-            const match = products.find(p => {
-                const pName = (p.name || p.productName || '').trim().toLowerCase();
-                const ipName = (p.ipName || '').trim().toLowerCase();
-                return pName === norm || ipName === norm;
-            });
-            if (match) return (match.name || match.productName || '').trim();
-        }
-        return String(rawName).trim();
+        return catalogNameMap.get(norm) || String(rawName).trim();
     };
     const isPriceReport = Boolean(stockFilters && (stockFilters.reportType === 'price' || stockFilters.reportType === 'lc_price' || stockFilters.reportType === 'group' || stockFilters.showRate === true));
 
@@ -904,6 +956,7 @@ export const calculateStockData = (stockRecords, stockFilters, stockSearchQuery 
                     brandEntries.forEach(be => {
                         const bName = (be.brand || be.brandName || '').trim().toLowerCase();
                         const wName = (be.warehouseName || be.warehouse || item.warehouseName || item.whName || item.warehouse || s.warehouse || s.whName || '').trim().toLowerCase();
+                        const lcNo = ((be.lcNo !== undefined && be.lcNo !== null) ? be.lcNo : (item.lcNo || s.lcNo || '')).toString().trim();
                         const key = `${ref}_${pName}_${bName}`;
                         const netQty = parseFloat(be.quantity) || 0;
                         const retQty = parseFloat(be.returnQty) || 0;
@@ -920,6 +973,7 @@ export const calculateStockData = (stockRecords, stockFilters, stockSearchQuery 
                                 pName,
                                 bName,
                                 wName,
+                                lcNo,
                                 qty,
                                 remainingQty: qty
                             });
@@ -930,63 +984,80 @@ export const calculateStockData = (stockRecords, stockFilters, stockSearchQuery 
         }
     });
 
-    const allocateFulfilledQtyForOrder = (ordRefs, pKeyName, bKeyName, orderWh, neededQty) => {
+    const getOrderLcsForProductBrand = (orderObj, pKeyName, bKeyName) => {
+        const lcs = [];
+        (orderObj?.items || []).forEach(it => {
+            const itProd = (it.productName || it.product || '').trim().toLowerCase();
+            if (itProd !== pKeyName) return;
+            const entries = (it.brandEntries && it.brandEntries.length > 0)
+                ? it.brandEntries
+                : [{ brand: it.brand || it.brandName || '', lcNo: it.lcNo || '' }];
+            entries.forEach(e => {
+                const eBrand = (e.brand || e.brandName || '').trim().toLowerCase();
+                if (eBrand !== bKeyName) return;
+                const eLc = ((e.lcNo !== undefined && e.lcNo !== null) ? e.lcNo : (it.lcNo || orderObj.lcNo || '')).toString().trim();
+                if (!isPlaceholderLc(eLc)) lcs.push(eLc);
+            });
+        });
+        return lcs;
+    };
+
+    const allocateFulfilledQtyForOrder = (ordRefs, pKeyName, bKeyName, orderWh, neededQty, orderLc = '', orderLcs = []) => {
         if (!neededQty || neededQty <= 0) return 0;
         let allocated = 0;
         let remainingNeeded = neededQty;
 
         const cleanOrderWh = (orderWh || '').trim().toLowerCase();
+        const cleanOrderLc = (orderLc || '').trim();
+        const hasOrderLc = !isPlaceholderLc(cleanOrderLc);
 
-        // Pass 1: exact or prefix warehouse match
-        for (const f of fulfilledSaleEntries) {
-            if (remainingNeeded <= 0) break;
-            const matchesRef = f.refs.some(r => ordRefs.includes(r));
-            if (!matchesRef) continue;
-            if (f.pName !== pKeyName || f.bName !== bKeyName) continue;
+        const isFulfilledLcMatch = (fLc) => {
+            const cleanFLc = (fLc || '').trim();
+            if (!hasOrderLc || isPlaceholderLc(cleanFLc)) return false;
+            return isLcMatch(cleanFLc, cleanOrderLc) || isLcMatch(cleanOrderLc, cleanFLc);
+        };
 
-            const whMatch = f.wName && cleanOrderWh && (f.wName === cleanOrderWh || f.wName.startsWith(cleanOrderWh) || cleanOrderWh.startsWith(f.wName));
-            if (whMatch && f.remainingQty > 0) {
+        const isReservedForAnotherOrderLc = (fLc) => {
+            const cleanFLc = (fLc || '').trim();
+            if (isPlaceholderLc(cleanFLc)) return false;
+            if (hasOrderLc && (isLcMatch(cleanFLc, cleanOrderLc) || isLcMatch(cleanOrderLc, cleanFLc))) return false;
+            return (orderLcs || []).some(oLc => !isPlaceholderLc(oLc) && (isLcMatch(cleanFLc, oLc) || isLcMatch(oLc, cleanFLc)));
+        };
+
+        const isWhMatch = (f) => !!(f.wName && cleanOrderWh && (f.wName === cleanOrderWh || f.wName.startsWith(cleanOrderWh) || cleanOrderWh.startsWith(f.wName)));
+        const isNoWh = (f) => !f.wName || !cleanOrderWh;
+
+        const runPass = (predicate) => {
+            if (remainingNeeded <= 0) return;
+            for (const f of fulfilledSaleEntries) {
+                if (remainingNeeded <= 0) break;
+                if (f.remainingQty <= 0) continue;
+                const matchesRef = f.refs.some(r => ordRefs.includes(r));
+                if (!matchesRef) continue;
+                if (f.pName !== pKeyName || f.bName !== bKeyName) continue;
+                if (!predicate(f)) continue;
+
                 const take = Math.min(remainingNeeded, f.remainingQty);
                 f.remainingQty -= take;
                 allocated += take;
                 remainingNeeded -= take;
             }
+        };
+
+        // Pass 1 & 2: exact LC match first (warehouse match, then any warehouse)
+        if (hasOrderLc) {
+            runPass(f => isFulfilledLcMatch(f.lcNo) && isWhMatch(f));
+            runPass(f => isFulfilledLcMatch(f.lcNo));
         }
 
-        // Pass 2: fallback if either fulfilling sale or order had no warehouse specified
-        if (remainingNeeded > 0) {
-            for (const f of fulfilledSaleEntries) {
-                if (remainingNeeded <= 0) break;
-                const matchesRef = f.refs.some(r => ordRefs.includes(r));
-                if (!matchesRef) continue;
-                if (f.pName !== pKeyName || f.bName !== bKeyName) continue;
+        // Pass 3: non-conflicting LC + exact or prefix warehouse match
+        runPass(f => !isReservedForAnotherOrderLc(f.lcNo) && isWhMatch(f));
 
-                const noWh = !f.wName || !cleanOrderWh;
-                if (noWh && f.remainingQty > 0) {
-                    const take = Math.min(remainingNeeded, f.remainingQty);
-                    f.remainingQty -= take;
-                    allocated += take;
-                    remainingNeeded -= take;
-                }
-            }
-        }
+        // Pass 4: non-conflicting LC + fallback if either fulfilling sale or order had no warehouse specified
+        runPass(f => !isReservedForAnotherOrderLc(f.lcNo) && isNoWh(f));
 
-        // Pass 3: cross-warehouse match if fulfilling sale referenced this order for same product & brand
-        if (remainingNeeded > 0) {
-            for (const f of fulfilledSaleEntries) {
-                if (remainingNeeded <= 0) break;
-                const matchesRef = f.refs.some(r => ordRefs.includes(r));
-                if (!matchesRef) continue;
-                if (f.pName !== pKeyName || f.bName !== bKeyName) continue;
-
-                if (f.remainingQty > 0) {
-                    const take = Math.min(remainingNeeded, f.remainingQty);
-                    f.remainingQty -= take;
-                    allocated += take;
-                    remainingNeeded -= take;
-                }
-            }
-        }
+        // Pass 5: non-conflicting LC + cross-warehouse match if fulfilling sale referenced this order for same product & brand
+        runPass(f => !isReservedForAnotherOrderLc(f.lcNo));
 
         return allocated;
     };
@@ -1272,6 +1343,53 @@ export const calculateStockData = (stockRecords, stockFilters, stockSearchQuery 
         return true;
     });
 
+    // Pre-index eligible sales and damages by resolved lowercase product name so brand resolution is O(productSales) instead of O(allSales)
+    const salesByProduct = new Map();
+    (salesRecords || []).forEach(sale => {
+        const sStatus = (sale.status || '').toLowerCase();
+        const sType = (sale.saleType || '').toLowerCase();
+        const isBorderSale = sType === 'border' || (sale.invoiceNo || '').toUpperCase().startsWith('BS') || sale.isBorderSale === true;
+        if (isBorderSale) return;
+        const isOrderSale = sType === 'order' ||
+            (sale.invoiceNo || sale.orderNo || '').toUpperCase().startsWith('ORD') ||
+            sale.isOrderEntry === true;
+        if (sStatus === 'rejected' || sStatus === 'cancelled' || (isOrderSale && (sStatus === 'return' || sStatus === 'returned'))) return;
+        const includeUnacceptedOrders = Boolean(stockFilters?.includeUnacceptedOrders);
+        if (isOrderSale && !includeUnacceptedOrders && (sStatus === 'requested' || sStatus === 'pending')) return;
+        if (!isOrderSale && sStatus === 'requested') return;
+        const sDate = (sale.date || sale.createdAt || '').split('T')[0];
+        if (!isOrderSale && isPreBaselineRecord(sale.date, sale.createdAt)) return;
+        if (endDate && sDate > endDate) return;
+
+        const seenProdsInSale = new Set();
+        (sale.items || []).forEach(si => {
+            const pLower = resolveCatalogProductName(si.productName || si.product || '').toLowerCase();
+            if (!pLower || seenProdsInSale.has(pLower)) return;
+            seenProdsInSale.add(pLower);
+            let bucket = salesByProduct.get(pLower);
+            if (!bucket) {
+                bucket = [];
+                salesByProduct.set(pLower, bucket);
+            }
+            bucket.push(sale);
+        });
+    });
+
+    const damagesByProduct = new Map();
+    (damages || []).forEach(damage => {
+        const dDate = (damage.date || damage.createdAt || '').split('T')[0];
+        if (isPreBaselineRecord(damage.date, damage.createdAt)) return;
+        if (endDate && dDate > endDate) return;
+        const dProdLower = resolveCatalogProductName(damage.productName || damage.product || '').trim().toLowerCase();
+        if (!dProdLower) return;
+        let bucket = damagesByProduct.get(dProdLower);
+        if (!bucket) {
+            bucket = [];
+            damagesByProduct.set(dProdLower, bucket);
+        }
+        bucket.push(damage);
+    });
+
     // 4. Aggregation (FIFO: process oldest arrivals first so sales deplete older stock first)
     const sortedFilteredRecords = [...filteredRecords].sort((a, b) => {
         const dateA = a.date || a.createdAt || '';
@@ -1343,22 +1461,14 @@ export const calculateStockData = (stockRecords, stockFilters, stockSearchQuery 
 
         // Resolve Sales for this brand if not already done
         if (!brandObj._salesResolved) {
-            salesRecords.forEach(sale => {
+            const productSales = salesByProduct.get(keyLower) || [];
+            productSales.forEach(sale => {
                 const sStatus = (sale.status || '').toLowerCase();
                 const sType = (sale.saleType || '').toLowerCase();
-                const isBorderSale = sType === 'border' || (sale.invoiceNo || '').toUpperCase().startsWith('BS') || sale.isBorderSale === true;
-                if (isBorderSale) return; // Exclude Border sales from Warehouse Stock
                 const isOrderSale = sType === 'order' ||
                     (sale.invoiceNo || sale.orderNo || '').toUpperCase().startsWith('ORD') ||
                     sale.isOrderEntry === true;
-                if (sStatus === 'rejected' || sStatus === 'cancelled' || (isOrderSale && (sStatus === 'return' || sStatus === 'returned'))) return;
-                const includeUnacceptedOrders = Boolean(stockFilters?.includeUnacceptedOrders);
-                if (isOrderSale && !includeUnacceptedOrders && (sStatus === 'requested' || sStatus === 'pending')) return;
-                if (!isOrderSale && sStatus === 'requested') return;
-
                 const sDate = (sale.date || sale.createdAt || '').split('T')[0];
-                if (!isOrderSale && isPreBaselineRecord(sale.date, sale.createdAt)) return;
-                if (endDate && sDate > endDate) return;
 
                 const isBeforeSale = startDate && sDate < startDate;
                 (sale.items || []).forEach((si, siIdx) => {
@@ -1450,7 +1560,8 @@ export const calculateStockData = (stockRecords, stockFilters, stockSearchQuery 
                                     if (!Boolean(stockFilters?.includeUnacceptedOrders) && (sStatus === 'requested' || sStatus === 'pending')) return;
 
                                     const ordRefs = [inv, ordNo, ordId].filter(Boolean);
-                                    const allocatedSoldQty = allocateFulfilledQtyForOrder(ordRefs, pKeyName, bKeyName, saleWH, sq);
+                                    const orderLcs = getOrderLcsForProductBrand(sale, pKeyName, bKeyName);
+                                    const allocatedSoldQty = allocateFulfilledQtyForOrder(ordRefs, pKeyName, bKeyName, saleWH, sq, effSaleLc, orderLcs);
 
                                     // Deduct any direct return on this order entry or matching return records
                                     const orderEntryRetQty = parseFloat(be.returnQty) || parseFloat(si.returnQty) || 0;
@@ -1493,10 +1604,9 @@ export const calculateStockData = (stockRecords, stockFilters, stockSearchQuery 
 
         // Resolve Damages for this brand if not already done
         if (!brandObj._damagesResolved) {
-            damages.forEach(damage => {
+            const productDamages = damagesByProduct.get(keyLower) || [];
+            productDamages.forEach(damage => {
                 const dDate = (damage.date || damage.createdAt || '').split('T')[0];
-                if (isPreBaselineRecord(damage.date, damage.createdAt)) return;
-                if (endDate && dDate > endDate) return;
 
                 const isBeforeDamage = startDate && dDate < startDate;
 
@@ -1767,7 +1877,8 @@ export const calculateStockData = (stockRecords, stockFilters, stockSearchQuery 
                         if (!Boolean(stockFilters?.includeUnacceptedOrders) && (sStatus === 'requested' || sStatus === 'pending')) return;
 
                         const ordRefs = [inv, ordNo, ordId].filter(Boolean);
-                        const allocatedSoldQty = allocateFulfilledQtyForOrder(ordRefs, pKeyName, bKeyName, saleWH, sq);
+                        const orderLcs = getOrderLcsForProductBrand(sale, pKeyName, bKeyName);
+                        const allocatedSoldQty = allocateFulfilledQtyForOrder(ordRefs, pKeyName, bKeyName, saleWH, sq, beLc, orderLcs);
 
                         const orderEntryRetQty = parseFloat(be.returnQty) || parseFloat(si.returnQty) || 0;
                         const listRetQty = ordRefs.reduce((max, r) => {

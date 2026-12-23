@@ -7184,4 +7184,4 @@ const StockManagement = ({
     );
 };
 
-export default StockManagement;
+export default React.memo(StockManagement);
