@@ -56,6 +56,40 @@ const triggerDirectPdfDownload = (pdfBlob, pdfFileName) => {
 };
 
 /**
+ * On mobile browsers (iOS Safari, Android Chrome), uses the native Web Share API
+ * with an actual File object so the share sheet attaches ONLY the real .pdf file
+ * (never a blob: URL link). Falls back to direct binary PDF download if unsupported.
+ */
+const shareOrDownloadPdfOnMobile = (pdfBlob, pdfFileName, cleanName) => {
+    const typedBlob = pdfBlob.type === 'application/pdf'
+        ? pdfBlob
+        : new Blob([pdfBlob], { type: 'application/pdf' });
+
+    try {
+        if (typeof navigator !== 'undefined' && typeof navigator.share === 'function' && typeof File !== 'undefined') {
+            const pdfFile = new File([typedBlob], pdfFileName, { type: 'application/pdf' });
+            const shareData = { files: [pdfFile], title: cleanName };
+            const canShareFiles = typeof navigator.canShare === 'function'
+                ? navigator.canShare(shareData)
+                : false;
+
+            if (canShareFiles) {
+                navigator.share(shareData).catch((err) => {
+                    if (err && err.name === 'AbortError') return;
+                    console.warn('[PDF] Mobile Web Share failed, falling back to direct download:', err);
+                    triggerDirectPdfDownload(typedBlob, pdfFileName);
+                });
+                return null;
+            }
+        }
+    } catch (err) {
+        console.warn('[PDF] Mobile Web Share check failed, falling back to direct download:', err);
+    }
+
+    return triggerDirectPdfDownload(typedBlob, pdfFileName);
+};
+
+/**
  * Previews or opens a PDF document with clean metadata and filename:
  * 1. Sets doc.setProperties({ title: cleanName, subject: cleanName, author: 'ANI Enterprise ERP' })
  *    so Chrome, Edge, Firefox, and Safari display the title in the viewer toolbar and tab title.
@@ -94,9 +128,9 @@ export const openPdfDocument = (doc, rawFileName = 'Document') => {
         return blobURL;
     }
 
-    // 2. Mobile mode (mobile browser or mobile viewport): download PDF directly
+    // 2. Mobile mode (mobile browser or mobile viewport): share real PDF file (or direct download fallback)
     if (isMobileMode()) {
-        return triggerDirectPdfDownload(pdfBlob, pdfFileName);
+        return shareOrDownloadPdfOnMobile(pdfBlob, pdfFileName, cleanName);
     }
 
     // 3. Desktop browser: preview in a new tab with guaranteed PDF download support

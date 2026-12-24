@@ -1,5 +1,6 @@
 package com.anienterprise.erp;
 
+import android.content.ClipData;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
@@ -283,12 +284,21 @@ public class MdmNativeBridge {
                                     cacheFile
                                 );
 
-                                Intent intent = new Intent(Intent.ACTION_VIEW);
-                                intent.setDataAndType(contentUri, finalMimeType);
-                                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                Intent shareIntent = new Intent(Intent.ACTION_SEND);
+                                shareIntent.setType(finalMimeType);
+                                shareIntent.putExtra(Intent.EXTRA_STREAM, contentUri);
+                                shareIntent.putExtra(Intent.EXTRA_SUBJECT, finalFileName);
+                                shareIntent.setClipData(ClipData.newRawUri("", contentUri));
+                                shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                shareIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
 
-                                Intent chooser = Intent.createChooser(intent, "Open " + finalFileName);
+                                Intent viewIntent = new Intent(Intent.ACTION_VIEW);
+                                viewIntent.setDataAndType(contentUri, finalMimeType);
+                                viewIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+
+                                Intent chooser = Intent.createChooser(shareIntent, "Share or Open " + finalFileName);
+                                chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{ viewIntent });
                                 chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                                 context.startActivity(chooser);
                             } catch (Exception openEx) {
