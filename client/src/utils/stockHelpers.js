@@ -1546,7 +1546,7 @@ const _calculateStockDataImpl = (stockRecords, stockFilters, stockSearchQuery = 
                                 const netSq = safeParse(be.quantity);
                                 const retSq = safeParse(be.returnQty);
                                 const origSq = safeParse(be.originalQuantity);
-                                const isReturnedSale = !isOrder && (origSq > netSq || retSq > 0);
+                                const isReturnedSale = !isOrder && retSq > 0;
                                 const sq = isReturnedSale ? (origSq > 0 ? origSq : netSq + retSq) : netSq;
 
                                 let sp = (isReturnedSale && safeParse(be.originalPacket) > 0)
@@ -1876,7 +1876,7 @@ const _calculateStockDataImpl = (stockRecords, stockFilters, stockSearchQuery = 
                     const netSq = safeParse(be.quantity);
                     const retSq = safeParse(be.returnQty);
                     const origSq = safeParse(be.originalQuantity);
-                    const isReturnedSale = !isOrder && (origSq > netSq || retSq > 0);
+                    const isReturnedSale = !isOrder && retSq > 0;
                     const sq = isReturnedSale ? (origSq > 0 ? origSq : netSq + retSq) : netSq;
 
                     let sp = (isReturnedSale && safeParse(be.originalPacket) > 0)

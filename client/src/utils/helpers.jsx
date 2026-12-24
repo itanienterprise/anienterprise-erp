@@ -256,21 +256,19 @@ const computeSaleEntryAmount = (s, entry, customerObj, fallbackRate = 0, fallbac
     }
 
     if (activeUOM === 'BAG') {
-        const rawBag = parseFloat(entry?.bag ?? entry?.packet ?? s?.bag ?? s?.packet ?? 0) || 0;
-        const retPkt = parseFloat(entry?.returnPkt) || 0;
-        const origPkt = parseFloat(entry?.originalPacket) || 0;
-        const bagCount = origPkt > 0 ? origPkt : (retPkt > 0 ? rawBag + retPkt : rawBag);
+        const bagCount = parseFloat(entry?.bag ?? entry?.packet ?? s?.bag ?? s?.packet ?? 0) || 0;
         const amt = (bagCount > 0 && rate > 0)
             ? (bagCount * rate)
             : (parseFloat(entry?.originalAmount) || parseFloat(entry?.totalAmount || entry?.amount) || fallbackAmt || 0);
         return Number(amt.toFixed(2));
     }
 
-    const qty =
-        parseFloat(entry?.originalQuantity) ||
-        ((parseFloat(entry?.quantity ?? entry?.qty) || 0) + (parseFloat(entry?.returnQty) || 0)) ||
-        parseFloat(entry?.quantity ?? entry?.qty) ||
-        0;
+    const netQty = parseFloat(entry?.quantity ?? entry?.qty) || 0;
+    const retQty = parseFloat(entry?.returnQty) || 0;
+    const origQty = parseFloat(entry?.originalQuantity) || 0;
+    const qty = retQty > 0
+        ? (origQty > 0 ? origQty : netQty + retQty)
+        : netQty;
     const amt = (qty > 0 && rate > 0)
         ? (qty * rate)
         : (parseFloat(entry?.originalAmount) || parseFloat(entry?.totalAmount || entry?.amount) || fallbackAmt || 0);
@@ -378,15 +376,11 @@ export const computeCustomerBalance = (c, { salesRecords = [], purchasesList = [
                 }
 
                 const borderSale = isSaleBorder(matchingSale, c);
-                const matchedOrigQty = parseFloat(matchedEntry?.originalQuantity) || 0;
-                const matchedNetQty = parseFloat(matchedEntry?.quantity ?? matchedEntry?.qty) || 0;
                 const matchedRetQty = parseFloat(matchedEntry?.returnQty) || 0;
-                const hasEntryReturn = Boolean(matchedEntry && (matchedRetQty > 0 || matchedOrigQty > matchedNetQty));
+                const hasEntryReturn = Boolean(matchedEntry && matchedRetQty > 0);
 
-                const legacyOrigQty = parseFloat(matchingSale?.originalQuantity) || 0;
-                const legacyNetQty = parseFloat(matchingSale?.quantity ?? matchingSale?.qty) || 0;
                 const legacyRetQty = parseFloat(matchingSale?.returnQty) || 0;
-                const hasLegacyReturn = legacyRetQty > 0 || legacyOrigQty > legacyNetQty;
+                const hasLegacyReturn = legacyRetQty > 0;
 
                 if (matchedEntry && (borderSale || hasEntryReturn || (latestRate && Math.abs(finalRate - latestRate) > 0.001))) {
                     finalAmount = computeSaleEntryAmount(

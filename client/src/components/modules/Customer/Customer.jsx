@@ -878,10 +878,12 @@ const Customer = ({
                                 brandEntries.forEach((entry, eIdx) => {
                                     const isFirstEntry = pIdx === 0 && eIdx === 0;
                                     const rate = parseFloat(entry.unitPrice !== undefined && entry.unitPrice !== null && entry.unitPrice !== '' ? entry.unitPrice : (entry.rate || 0)) || (parseFloat(vhMatch?.rate) || 0);
-                                    const qty = parseFloat(entry.originalQuantity) || 
-                                                ((parseFloat(entry.quantity) || 0) + (parseFloat(entry.returnQty) || 0)) || 
-                                                parseFloat(entry.quantity) || 
-                                                parseFloat(vhMatch?.quantity || vhMatch?.qty) || 0;
+                                    const entryNetQty = parseFloat(entry.quantity) || parseFloat(vhMatch?.quantity || vhMatch?.qty) || 0;
+                                    const entryRetQty = parseFloat(entry.returnQty) || 0;
+                                    const entryOrigQty = parseFloat(entry.originalQuantity) || 0;
+                                    const qty = entryRetQty > 0
+                                        ? (entryOrigQty > 0 ? entryOrigQty : entryNetQty + entryRetQty)
+                                        : entryNetQty;
                                     const isBorderSale = (s.saleType || '').toLowerCase() === 'border' ||
                                                          (s.invoiceNo || '').toUpperCase().startsWith('BS') ||
                                                          s.isBorderSale === true ||
@@ -937,10 +939,12 @@ const Customer = ({
                             } else {
                                 const isFirstEntry = pIdx === 0;
                                 const rate = parseFloat(product.unitPrice || product.rate || s.unitPrice || 0) || (parseFloat(vhMatch?.rate) || 0);
-                                const qty = parseFloat(product.originalQuantity || s.originalQuantity) || 
-                                            ((parseFloat(product.quantity || s.quantity) || 0) + (parseFloat(product.returnQty || s.returnQty) || 0)) || 
-                                            parseFloat(product.quantity || s.quantity) || 
-                                            parseFloat(vhMatch?.quantity || vhMatch?.qty) || 0;
+                                const prodNetQty = parseFloat(product.quantity || s.quantity) || parseFloat(vhMatch?.quantity || vhMatch?.qty) || 0;
+                                const prodRetQty = parseFloat(product.returnQty || s.returnQty) || 0;
+                                const prodOrigQty = parseFloat(product.originalQuantity || s.originalQuantity) || 0;
+                                const qty = prodRetQty > 0
+                                    ? (prodOrigQty > 0 ? prodOrigQty : prodNetQty + prodRetQty)
+                                    : prodNetQty;
                                 const isBorderSale = (s.saleType || '').toLowerCase() === 'border' ||
                                                      (s.invoiceNo || '').toUpperCase().startsWith('BS') ||
                                                      s.isBorderSale === true ||
