@@ -18,12 +18,52 @@ export const sanitizePdfFileName = (rawName) => {
 };
 
 /**
- * Previews or opens a PDF document in a new browser tab with clean metadata and filename:
+ * Detects mobile devices or mobile viewport mode (excluding native Android APK,
+ * which is handled separately by apkDownloadBridge).
+ */
+export const isMobileMode = () => {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    const isMobileUA = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua)
+        || (navigator.maxTouchPoints > 1 && /Macintosh/i.test(ua));
+    const isSmallScreen = window.innerWidth <= 768;
+    return isMobileUA || isSmallScreen;
+};
+
+/**
+ * Triggers a direct binary PDF file download from a Blob with an explicit application/pdf MIME type.
+ */
+const triggerDirectPdfDownload = (pdfBlob, pdfFileName) => {
+    const typedBlob = pdfBlob.type === 'application/pdf'
+        ? pdfBlob
+        : new Blob([pdfBlob], { type: 'application/pdf' });
+    const blobURL = URL.createObjectURL(typedBlob);
+    registerBlobFileName(blobURL, pdfFileName);
+
+    const link = document.createElement('a');
+    link.href = blobURL;
+    link.download = pdfFileName;
+    link.rel = 'noopener';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+
+    setTimeout(() => {
+        try { URL.revokeObjectURL(blobURL); } catch (_) {}
+    }, 60000);
+    return blobURL;
+};
+
+/**
+ * Previews or opens a PDF document with clean metadata and filename:
  * 1. Sets doc.setProperties({ title: cleanName, subject: cleanName, author: 'ANI Enterprise ERP' })
  *    so Chrome, Edge, Firefox, and Safari display the title in the viewer toolbar and tab title.
- * 2. Routes via /api/pdf-preview/:token/:filename (intercepted by Service Worker or Express backend)
- *    so Chrome's "Save As" dialog and download button default to the EXACT related filename instead of a random UUID.
- * 3. In Android APK (via apkDownloadBridge), registers cleanName.pdf so native download saves it correctly.
+ * 2. In Android APK (via apkDownloadBridge), registers cleanName.pdf so native download saves it correctly.
+ * 3. In mobile browser / mobile mode, downloads the PDF file directly as application/pdf.
+ * 4. On desktop, registers with /api/pdf-preview/register BEFORE navigating so the browser's
+ *    Download button always receives application/pdf (never an HTML fallback), falling back to
+ *    a direct application/pdf Blob URL if backend registration is unavailable.
  */
 export const openPdfDocument = (doc, rawFileName = 'Document') => {
     if (!doc) return;
@@ -41,9 +81,12 @@ export const openPdfDocument = (doc, rawFileName = 'Document') => {
         console.warn('Failed to set PDF document properties:', e);
     }
 
-    const pdfBlob = doc.output('blob');
+    const rawBlob = doc.output('blob');
+    const pdfBlob = rawBlob.type === 'application/pdf'
+        ? rawBlob
+        : new Blob([rawBlob], { type: 'application/pdf' });
 
-    // If running in native Android APK, use the bridge
+    // 1. Native Android APK: use AndroidBridge
     if (isApkEnvironment()) {
         const blobURL = URL.createObjectURL(pdfBlob);
         registerBlobFileName(blobURL, pdfFileName);
@@ -51,6 +94,12 @@ export const openPdfDocument = (doc, rawFileName = 'Document') => {
         return blobURL;
     }
 
+    // 2. Mobile mode (mobile browser or mobile viewport): download PDF directly
+    if (isMobileMode()) {
+        return triggerDirectPdfDownload(pdfBlob, pdfFileName);
+    }
+
+    // 3. Desktop browser: preview in a new tab with guaranteed PDF download support
     const randomToken = Math.random().toString(36).substring(2, 10);
     const previewUrl = `/api/pdf-preview/${randomToken}/${encodeURIComponent(pdfFileName)}`;
 
@@ -63,105 +112,96 @@ export const openPdfDocument = (doc, rawFileName = 'Document') => {
         }
     } catch (_) {}
 
-    // Helper: Register with backend as reliable store (only navigates tab if navigate === true)
-    const registerWithBackend = async (navigate = true) => {
-        try {
-            const reader = new FileReader();
-            const base64Promise = new Promise((resolve) => {
-                reader.onloadend = () => {
-                    const res = reader.result || '';
-                    const base64 = res.includes(',') ? res.split(',')[1] : res;
-                    resolve(base64);
-                };
-                reader.readAsDataURL(pdfBlob);
-            });
-            const pdfBase64 = await base64Promise;
+    // If popup was blocked, download the PDF directly instead of failing
+    if (!newTab) {
+        return triggerDirectPdfDownload(pdfBlob, pdfFileName);
+    }
 
-            const sessionToken = sessionStorage.getItem('erp_session_token') || localStorage.getItem('erp_session_token');
-            const sessionId = sessionStorage.getItem('erp_session_id') || localStorage.getItem('erp_session_id');
-            const headers = { 'Content-Type': 'application/json' };
-            if (sessionToken) headers['X-Session-Token'] = sessionToken;
-            if (sessionId) headers['X-Session-Id'] = sessionId;
-
-            const regRes = await fetch('/api/pdf-preview/register', {
-                method: 'POST',
-                credentials: 'include',
-                headers,
-                body: JSON.stringify({ fileName: pdfFileName, pdfBase64, token: randomToken })
-            });
-
-            if (regRes.ok) {
-                const { token } = await regRes.json();
-                const serverUrl = `/api/pdf-preview/${token || randomToken}/${encodeURIComponent(pdfFileName)}`;
-                if (navigate) {
-                    if (newTab && !newTab.closed) {
-                        newTab.location.replace(serverUrl);
-                    } else if (!newTab) {
-                        window.open(serverUrl, '_blank');
-                    }
-                }
-                return serverUrl;
-            }
-        } catch (err) {
-            console.warn('[PDF] Backend preview register failed, using blob fallback:', err);
-        }
-
-        if (!navigate) return null;
-
-        // Fallback: Direct Blob URL
+    const openBlobFallback = () => {
         const blobURL = URL.createObjectURL(pdfBlob);
         registerBlobFileName(blobURL, pdfFileName);
         if (newTab && !newTab.closed) {
             newTab.location.replace(blobURL);
-        } else if (!newTab) {
-            doc.save(pdfFileName);
+        } else {
+            triggerDirectPdfDownload(pdfBlob, pdfFileName);
         }
         return blobURL;
     };
 
-    // Attempt Service Worker caching and wait for cache write to finish before navigating
     (async () => {
-        let swSuccess = false;
-        if (typeof window !== 'undefined' && 'caches' in window && typeof navigator !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker.controller) {
+        // Skip backend registration if PDF is too large for JSON upload; use instant Blob URL
+        const MAX_BACKEND_BYTES = 20 * 1024 * 1024;
+        if (pdfBlob.size <= MAX_BACKEND_BYTES) {
             try {
-                const cache = await caches.open('pdf-preview-cache');
-                const swResponse = new Response(pdfBlob, {
-                    headers: {
-                        'Content-Type': 'application/pdf',
-                        'Content-Disposition': `inline; filename="${pdfFileName}"`,
-                        'Cache-Control': 'no-cache'
-                    }
+                const reader = new FileReader();
+                const base64Promise = new Promise((resolve, reject) => {
+                    reader.onloadend = () => {
+                        const res = reader.result || '';
+                        const base64 = res.includes(',') ? res.split(',')[1] : res;
+                        resolve(base64);
+                    };
+                    reader.onerror = reject;
+                    reader.readAsDataURL(pdfBlob);
                 });
-                await cache.put(previewUrl, swResponse);
-                swSuccess = true;
-                if (newTab && !newTab.closed) {
-                    newTab.location.replace(previewUrl);
-                } else if (!newTab) {
-                    window.open(previewUrl, '_blank');
+                const pdfBase64 = await base64Promise;
+
+                const sessionToken = sessionStorage.getItem('erp_session_token') || localStorage.getItem('erp_session_token');
+                const sessionId = sessionStorage.getItem('erp_session_id') || localStorage.getItem('erp_session_id');
+                const headers = { 'Content-Type': 'application/json' };
+                if (sessionToken) headers['X-Session-Token'] = sessionToken;
+                if (sessionId) headers['X-Session-Id'] = sessionId;
+
+                const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+                const timeoutId = controller ? setTimeout(() => controller.abort(), 5000) : null;
+
+                let regRes;
+                try {
+                    regRes = await fetch('/api/pdf-preview/register', {
+                        method: 'POST',
+                        credentials: 'include',
+                        headers,
+                        signal: controller?.signal,
+                        body: JSON.stringify({ fileName: pdfFileName, pdfBase64, token: randomToken })
+                    });
+                } finally {
+                    if (timeoutId) clearTimeout(timeoutId);
                 }
-                // Register with backend in background (without reloading the tab) so Chrome's PDF Save/Download button gets application/pdf instead of HTML
-                registerWithBackend(false).catch(() => {});
-                // Prune older cached PDFs asynchronously so CacheStorage stays fast and bounded
-                cache.keys().then((keys) => {
-                    if (keys.length > 15) {
-                        keys.slice(0, keys.length - 15).forEach((k) => cache.delete(k).catch(() => {}));
+
+                if (regRes && regRes.ok) {
+                    const data = await regRes.json().catch(() => ({}));
+                    const serverToken = data?.token || randomToken;
+                    const serverUrl = `/api/pdf-preview/${serverToken}/${encodeURIComponent(pdfFileName)}`;
+
+                    // Also warm SW cache if available (non-blocking)
+                    if (typeof window !== 'undefined' && 'caches' in window && typeof navigator !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker.controller) {
+                        caches.open('pdf-preview-cache').then((cache) => {
+                            const swResponse = new Response(pdfBlob, {
+                                headers: {
+                                    'Content-Type': 'application/pdf',
+                                    'Content-Disposition': `inline; filename="${pdfFileName}"`,
+                                    'Cache-Control': 'no-cache'
+                                }
+                            });
+                            return cache.put(serverUrl, swResponse).then(() => cache.keys()).then((keys) => {
+                                if (keys.length > 15) {
+                                    keys.slice(0, keys.length - 15).forEach((k) => cache.delete(k).catch(() => {}));
+                                }
+                            });
+                        }).catch(() => {});
                     }
-                }).catch(() => {});
+
+                    if (newTab && !newTab.closed) {
+                        newTab.location.replace(serverUrl);
+                    }
+                    return;
+                }
             } catch (err) {
-                console.warn('[PDF] Service worker cache failed:', err);
+                console.warn('[PDF] Backend preview register failed, falling back to Blob URL:', err);
             }
         }
 
-        if (!swSuccess) {
-            // Open instant Blob URL immediately if PDF is large or SW isn't controlling yet, avoiding multi-second upload/download lag
-            const blobURL = URL.createObjectURL(pdfBlob);
-            registerBlobFileName(blobURL, pdfFileName);
-            if (newTab && !newTab.closed) {
-                newTab.location.replace(blobURL);
-            } else if (!newTab) {
-                window.open(blobURL, '_blank') || doc.save(pdfFileName);
-            }
-        }
+        // Guaranteed PDF fallback: Blob URL always downloads as application/pdf (never HTML)
+        openBlobFallback();
     })();
 
     return previewUrl;

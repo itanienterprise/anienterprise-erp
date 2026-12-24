@@ -1338,12 +1338,12 @@ apiRouter.get('/api/health', (req, res) => {
   });
 });
 
-// Ephemeral PDF preview store (5-minute TTL) to enable named PDF viewing & downloading in Chrome
+// Ephemeral PDF preview store (30-minute TTL) to enable named PDF viewing & downloading in Chrome
 const pdfPreviewStore = new Map();
 setInterval(() => {
   const now = Date.now();
   for (const [id, item] of pdfPreviewStore.entries()) {
-    if (now - item.createdAt > 5 * 60 * 1000) {
+    if (now - item.createdAt > 30 * 60 * 1000) {
       pdfPreviewStore.delete(id);
     }
   }
@@ -1354,7 +1354,7 @@ const sanitizePdfFilename = (name) => {
   return base || 'Document.pdf';
 };
 
-apiRouter.post('/api/pdf-preview/register', (req, res) => {
+apiRouter.post('/api/pdf-preview/register', express.json({ limit: '30mb' }), (req, res) => {
   try {
     const { fileName, pdfBase64, token: clientToken } = req.body;
     if (!pdfBase64 || typeof pdfBase64 !== 'string') {
