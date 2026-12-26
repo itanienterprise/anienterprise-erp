@@ -1033,10 +1033,70 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
       });
     });
 
+    // Build map of all accounts per bank name across all Bank documents
+    const normTitle = (s) => String(s || '')
+      .toLowerCase()
+      .replace(/\bm\/?s\.?\b/g, '')
+      .replace(/enternational/g, 'international')
+      .replace(/[^a-z0-9]/g, '');
+
+    const accountsByBankName = new Map();
+    banks.filter(b => !b.isIndian).forEach(b => {
+      const bKey = (b.bankName || '').trim().toLowerCase();
+      if (!bKey) return;
+      if (!accountsByBankName.has(bKey)) accountsByBankName.set(bKey, []);
+      const accList = accountsByBankName.get(bKey);
+      if (Array.isArray(b.branches) && b.branches.length > 0) {
+        b.branches.forEach(br => {
+          accList.push({
+            branch: (br.branch || '').trim(),
+            accountNo: (br.accountNo || '').trim(),
+            accountName: (br.accountName || b.accountName || '').trim()
+          });
+        });
+      } else {
+        accList.push({
+          branch: (b.branch || '').trim(),
+          accountNo: (b.accountNo || '').trim(),
+          accountName: (b.accountName || '').trim()
+        });
+      }
+    });
+
+    const resolveLcAccountNo = (bankName, explicitAccNo, importerName, branchName) => {
+      const cleanAcc = (explicitAccNo || '').trim();
+      if (cleanAcc) return cleanAcc;
+      const bKey = (bankName || '').trim().toLowerCase();
+      if (!bKey) return '';
+      const bankAccounts = accountsByBankName.get(bKey) || [];
+      if (bankAccounts.length === 0) return '';
+      if (bankAccounts.length === 1) return bankAccounts[0].accountNo || '';
+
+      // Match by Importer Name -> Account Title (Account Name), preferring same branch if multiple match
+      const nImp = normTitle(importerName);
+      if (nImp) {
+        const titleMatches = bankAccounts.filter(a => {
+          const nTitle = normTitle(a.accountName);
+          return nTitle && (nTitle === nImp || nTitle.includes(nImp) || nImp.includes(nTitle));
+        });
+        if (titleMatches.length === 1) return titleMatches[0].accountNo || '';
+        if (titleMatches.length > 1) {
+          const brKey = (branchName || '').trim().toLowerCase();
+          const brMatch = brKey && titleMatches.find(a => a.branch.toLowerCase() === brKey);
+          return (brMatch || titleMatches[0]).accountNo || '';
+        }
+      }
+      return '';
+    };
+
     // 8. Margin Returns (Inflow / Refund into Bank)
     marginReturns.forEach((p, pIdx) => {
       const amt = Number(p.returnAmount || p.amount) || 0;
       if (amt <= 0) return;
+
+      const mrBank = (p.bankName || '').trim();
+      const mrBranch = (p.branch || '').trim();
+      const mrAcc = resolveLcAccountNo(mrBank, p.accountNo, p.importerName || p.importer, mrBranch);
 
       list.push({
         id: `mr-${p._id || p.id || pIdx}`,
@@ -1045,9 +1105,9 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
         type: 'deposit', // Inflow (+)
         typeName: 'Margin Refund',
         date: toDateStr(p.returnDate || p.date || p.createdAt),
-        bankName: (p.bankName || '').trim(),
-        branch: (p.branch || '').trim(),
-        accountNo: (p.accountNo || '').trim(),
+        bankName: mrBank,
+        branch: mrBranch,
+        accountNo: mrAcc,
         accountName: '',
         amount: amt,
         referenceNo: (p.lcNo ? `LC: ${p.lcNo}` : '').trim(),
@@ -1076,21 +1136,8 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
       const openDate = toDateStr(lc.openingDate || lc.date || lc.createdAt);
       const lcBranch = (lc.bankBranch || lc.branch || '').trim();
 
-      // Resolve accountNo if not explicitly saved on LC
-      let lcAccountNo = (lc.accountNo || '').trim();
-      if (!lcAccountNo && bName) {
-        const foundBank = banks.find(b => (b.bankName || '').trim().toLowerCase() === bName.toLowerCase());
-        if (foundBank && Array.isArray(foundBank.branches)) {
-          const brMatch = foundBank.branches.find(br => 
-            lcBranch && (br.branch || '').trim().toLowerCase() === lcBranch.toLowerCase()
-          );
-          if (brMatch && brMatch.accountNo) {
-            lcAccountNo = brMatch.accountNo;
-          } else if (foundBank.branches.length === 1 && foundBank.branches[0].accountNo) {
-            lcAccountNo = foundBank.branches[0].accountNo;
-          }
-        }
-      }
+      // Resolve accountNo by explicit accountNo, single-account bank, or Importer -> Account Title match
+      const lcAccountNo = resolveLcAccountNo(bName, lc.accountNo, lc.importerName || lc.importer, lcBranch);
 
       // Opening Margin Paid (Outflow from bank)
       const isAdj = !!lc.enableValueQtyAdjustment;
@@ -1226,6 +1273,14 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
       const amt = Number(p.amount) || 0;
       if (amt <= 0) return;
 
+      const expBranch = (p.branch || matchedLc?.bankBranch || matchedLc?.branch || '').trim();
+      const expAccNo = resolveLcAccountNo(
+        bName,
+        p.accountNo || matchedLc?.accountNo,
+        p.importerName || matchedLc?.importerName || matchedLc?.importer,
+        expBranch
+      );
+
       list.push({
         id: `lc-exp-${p._id || p.id || pIdx}`,
         sourceModule: 'LC Margin & Bill',
@@ -1234,8 +1289,8 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
         typeName: p.expenseHead || 'LC Bank Charge',
         date: toDateStr(p.date || p.createdAt),
         bankName: bName,
-        branch: (p.branch || matchedLc?.bankBranch || matchedLc?.branch || '').trim(),
-        accountNo: (p.accountNo || matchedLc?.accountNo || '').trim(),
+        branch: expBranch,
+        accountNo: expAccNo,
         accountName: '',
         amount: amt,
         referenceNo: (p.lcNo ? `LC: ${p.lcNo}` : '').trim(),
@@ -1511,13 +1566,20 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
       let bankTotalActiveBalance = 0;
       let bankHasAnyActive = false;
 
+      const hasMultipleBranches = rawBranches.length > 1;
       rawBranches.forEach(br => {
         const brName = norm(br.branch);
         const accNo = norm(br.accountNo);
-        const isAct = br.isOpeningBalanceActive !== undefined ? !!br.isOpeningBalanceActive : !!b.isOpeningBalanceActive;
-        const rawDate = br.openingBalanceDate || b.openingBalanceDate;
+        const isAct = br.isOpeningBalanceActive !== undefined
+          ? !!br.isOpeningBalanceActive
+          : (hasMultipleBranches ? false : !!b.isOpeningBalanceActive);
+        const rawDate = br.openingBalanceDate !== undefined
+          ? br.openingBalanceDate
+          : (hasMultipleBranches ? null : b.openingBalanceDate);
         const openDate = rawDate ? toDateStr(rawDate) : null;
-        const rawBal = br.openingBalance !== undefined ? br.openingBalance : b.openingBalance;
+        const rawBal = br.openingBalance !== undefined
+          ? br.openingBalance
+          : (hasMultipleBranches ? 0 : b.openingBalance);
         const openBal = Number(rawBal) || 0;
 
         const info = {
@@ -1599,6 +1661,8 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
       if (accKey) {
         const val = accountBaselineMap.get(accKey);
         if (val) return val;
+        // Do not fall back to another account's branch or bank-wide baseline when an accountNo was explicitly requested
+        return null;
       }
       if (bKey && brKey) {
         const val = accountBaselineMap.get(bKey + "__" + brKey);
@@ -1688,10 +1752,26 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
     const startFilter = filters.startDate ? toDateStr(filters.startDate) : null;
     const endFilter = filters.endDate ? toDateStr(filters.endDate) : null;
 
+    // Count accounts per bank name to avoid duplicating unassigned transactions across multi-account banks
+    const ledgerBankAccCounts = new Map();
+    banks.filter(b => !b.isIndian).forEach(b => {
+      const bKey = norm(b.bankName);
+      if (!bKey) return;
+      const cnt = (Array.isArray(b.branches) && b.branches.length > 0) ? b.branches.length : 1;
+      ledgerBankAccCounts.set(bKey, (ledgerBankAccCounts.get(bKey) || 0) + cnt);
+    });
+
     const matchedTx = unifiedTransactions.filter(tx => {
       if (targetBank && norm(tx.bankName) !== targetBank) return false;
       if (targetBranch && tx.branch && norm(tx.branch) !== targetBranch) return false;
-      if (targetAcc && tx.accountNo && norm(tx.accountNo) !== targetAcc) return false;
+      if (targetAcc) {
+        const txBankCount = ledgerBankAccCounts.get(norm(tx.bankName)) || 1;
+        if (txBankCount > 1) {
+          if (!tx.accountNo || norm(tx.accountNo) !== targetAcc) return false;
+        } else if (tx.accountNo && norm(tx.accountNo) !== targetAcc) {
+          return false;
+        }
+      }
       if (targetModule && tx.moduleKey !== targetModule) return false;
 
       // Rule A: If current filter view has an active opening balance cutoff date,
@@ -1843,27 +1923,52 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
     const startFilter = filters.startDate ? filters.startDate.trim() : null;
     const endFilter = filters.endDate ? filters.endDate.trim() : null;
 
+    // Count total accounts per normalized bank name across all Bank documents
+    const bankAccountCountMap = new Map();
+    bdBanks.forEach(b => {
+      const bKey = norm(b.bankName);
+      if (!bKey) return;
+      const cnt = (Array.isArray(b.branches) && b.branches.length > 0) ? b.branches.length : 1;
+      bankAccountCountMap.set(bKey, (bankAccountCountMap.get(bKey) || 0) + cnt);
+    });
+
     bdBanks.forEach(b => {
       const bName = (b.bankName || '').trim();
       if (!bName) return;
+      const totalAccountsForBank = bankAccountCountMap.get(norm(bName)) || 1;
+      const hasMultipleBranchesInDoc = Array.isArray(b.branches) && b.branches.length > 1;
 
       const processBranch = (brName, accNo, accName, bIdx, brObj) => {
-        const baseline = (
-          accountBaselineMap.get(norm(bName) + "__" + norm(brName) + "__" + norm(accNo)) ||
-          accountBaselineMap.get(norm(bName) + "__" + norm(accNo)) ||
-          accountBaselineMap.get(norm(accNo)) ||
-          accountBaselineMap.get(norm(bName) + "__" + norm(brName)) ||
-          accountBaselineMap.get(norm(bName))
-        );
+        // When an accountNo exists, only match its own account baseline (never inherit another account's or bank-wide baseline)
+        const baseline = accNo
+          ? (
+              accountBaselineMap.get(norm(bName) + "__" + norm(brName) + "__" + norm(accNo)) ||
+              accountBaselineMap.get(norm(bName) + "__" + norm(accNo)) ||
+              accountBaselineMap.get(norm(accNo))
+            )
+          : (
+              accountBaselineMap.get(norm(bName) + "__" + norm(brName)) ||
+              accountBaselineMap.get(norm(bName))
+            );
         const isAct = baseline?.isActive;
-        const baseOpenBal = isAct ? baseline.openingBalance : (Number(brObj?.openingBalance || b.openingBalance) || 0);
+        const fallbackBal = hasMultipleBranchesInDoc
+          ? (Number(brObj?.openingBalance) || 0)
+          : (Number(brObj?.openingBalance !== undefined && brObj?.openingBalance !== '' ? brObj.openingBalance : b.openingBalance) || 0);
+        const baseOpenBal = isAct ? baseline.openingBalance : fallbackBal;
         const baselineDate = isAct ? baseline.date : null;
 
         // Compute matching transactions across ALL modules
         const matchingTx = unifiedTransactions.filter(tx => {
           const matchBank = tx.bankName.toLowerCase() === bName.toLowerCase();
-          const matchAcc = !accNo || !tx.accountNo || tx.accountNo.toLowerCase() === accNo.toLowerCase();
-          if (!matchBank || !matchAcc) return false;
+          if (!matchBank) return false;
+          let matchAcc;
+          if (accNo && totalAccountsForBank > 1) {
+            // Multi-account bank: only include transactions explicitly linked to this account
+            matchAcc = Boolean(tx.accountNo) && tx.accountNo.toLowerCase() === accNo.toLowerCase();
+          } else {
+            matchAcc = !accNo || !tx.accountNo || tx.accountNo.toLowerCase() === accNo.toLowerCase();
+          }
+          if (!matchAcc) return false;
           if (baselineDate && tx.date < baselineDate) return false;
           return true;
         });
@@ -2581,7 +2686,7 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
                 {scopeBaseline?.isActive ? (
                   <>
                     <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                    <span>OB: ৳{Number(scopeBaseline.openingBalance || 0).toLocaleString()} ({formatDate(scopeBaseline.date)})</span>
+                    <span>OB: ৳{Number(scopeBaseline.openingBalance || 0).toLocaleString('en-IN')} ({formatDate(scopeBaseline.date)})</span>
                   </>
                 ) : (
                   <span>Activate Opening Balance</span>
@@ -2595,7 +2700,7 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
                 >
                   <BanknotesIcon className="w-4 h-4 text-emerald-600" />
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  <span>OB: ৳{Number(scopeBaseline.openingBalance || 0).toLocaleString()} ({formatDate(scopeBaseline.date)})</span>
+                  <span>OB: ৳{Number(scopeBaseline.openingBalance || 0).toLocaleString('en-IN')} ({formatDate(scopeBaseline.date)})</span>
                 </div>
               ) : null
             )}
@@ -2623,9 +2728,9 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
             </div>
             <h3
               className="text-[13px] sm:text-base lg:text-lg font-bold text-blue-600 tracking-tight leading-snug break-words"
-              title={`৳${(periodOpeningBalance || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+              title={`৳${(periodOpeningBalance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
             >
-              ৳{(periodOpeningBalance || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              ৳{(periodOpeningBalance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </h3>
           </div>
           <p className="text-[9px] sm:text-[10px] text-gray-400 mt-1 sm:mt-1.5 font-medium truncate">
@@ -2644,9 +2749,9 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
             </div>
             <h3
               className="text-[13px] sm:text-base lg:text-lg font-bold text-emerald-600 tracking-tight leading-snug break-words"
-              title={`+৳${(periodTotals.totalDeposits || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+              title={`+৳${(periodTotals.totalDeposits || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
             >
-              +৳{(periodTotals.totalDeposits || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              +৳{(periodTotals.totalDeposits || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </h3>
           </div>
           <p className="text-[9px] sm:text-[10px] text-gray-400 mt-1 sm:mt-1.5 font-medium truncate">
@@ -2665,9 +2770,9 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
             </div>
             <h3
               className="text-[13px] sm:text-base lg:text-lg font-bold text-rose-600 tracking-tight leading-snug break-words"
-              title={`-৳${(periodTotals.totalWithdrawals || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+              title={`-৳${(periodTotals.totalWithdrawals || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
             >
-              -৳{(periodTotals.totalWithdrawals || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              -৳{(periodTotals.totalWithdrawals || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </h3>
           </div>
           <p className="text-[9px] sm:text-[10px] text-gray-400 mt-1 sm:mt-1.5 font-medium truncate">
@@ -2686,9 +2791,9 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
             </div>
             <h3
               className="text-[13px] sm:text-base lg:text-lg font-extrabold text-gray-900 tracking-tight leading-snug break-words"
-              title={`৳${(periodTotals.closingBalance || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+              title={`৳${(periodTotals.closingBalance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
             >
-              ৳{(periodTotals.closingBalance || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              ৳{(periodTotals.closingBalance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </h3>
           </div>
           <p className="text-[9px] sm:text-[10px] text-gray-400 mt-1 sm:mt-1.5 font-medium truncate">Net calculated position</p>
@@ -2754,7 +2859,7 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
                   <td className="py-3 px-3 text-right text-gray-400">-</td>
                   <td className="py-3 px-3 text-right text-gray-400">-</td>
                   <td className="py-3 px-3 text-right text-blue-900 font-extrabold text-sm">
-                    ৳{(periodOpeningBalance || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    ৳{(periodOpeningBalance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </td>
                   <td className="py-3 px-3 text-center text-gray-400">-</td>
                 </tr>
@@ -2825,13 +2930,13 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
                           )}
                         </td>
                         <td className="py-3 px-3 text-right text-xs font-bold text-emerald-600 whitespace-nowrap">
-                          {isDeposit ? `+৳${row.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '-'}
+                          {isDeposit ? `+৳${row.amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '-'}
                         </td>
                         <td className="py-3 px-3 text-right text-xs font-bold text-rose-600 whitespace-nowrap">
-                          {!isDeposit ? `-৳${row.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '-'}
+                          {!isDeposit ? `-৳${row.amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '-'}
                         </td>
                         <td className="py-3 px-3 text-right text-xs font-bold text-gray-900 whitespace-nowrap">
-                          ৳{(row.runningBalance || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          ৳{(row.runningBalance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </td>
                         <td className="py-3 px-3 text-center" onClick={(e) => e.stopPropagation()}>
                           <button
@@ -2870,13 +2975,13 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
                     Totals & Ending Balance:
                   </td>
                   <td className="py-3.5 px-3 text-right text-emerald-700 text-sm font-extrabold">
-                    +৳{(periodTotals.totalDeposits || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    +৳{(periodTotals.totalDeposits || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </td>
                   <td className="py-3.5 px-3 text-right text-rose-700 text-sm font-extrabold">
-                    -৳{(periodTotals.totalWithdrawals || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    -৳{(periodTotals.totalWithdrawals || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </td>
                   <td className="py-3.5 px-3 text-right text-blue-900 text-base font-black">
-                    ৳{(periodTotals.closingBalance || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    ৳{(periodTotals.closingBalance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </td>
                   <td></td>
                 </tr>
@@ -2897,7 +3002,7 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
               </div>
               <div className="text-right">
                 <div className="font-black text-blue-900 text-base sm:text-lg">
-                  ৳{(periodOpeningBalance || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  ৳{(periodOpeningBalance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </div>
               </div>
             </div>
@@ -2952,10 +3057,10 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
                       {/* Right Side: Amount & Running Balance */}
                       <div className="text-right shrink-0">
                         <div className={`font-black text-lg sm:text-xl ${isDeposit ? 'text-emerald-600' : 'text-rose-600'}`}>
-                          {isDeposit ? '+' : '-'}৳{row.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          {isDeposit ? '+' : '-'}৳{row.amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </div>
                         <div className="text-[11px] text-gray-400 font-medium mt-0.5">
-                          Bal: ৳{(row.runningBalance || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          Bal: ৳{(row.runningBalance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </div>
                       </div>
                     </div>
@@ -3029,14 +3134,14 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
                               {isDeposit ? 'Deposit (+) -' : 'Withdraw (-) -'}
                             </span>
                             <span className={`font-black text-sm sm:text-base flex-1 ${isDeposit ? 'text-emerald-600' : 'text-rose-600'}`}>
-                              {isDeposit ? '+' : '-'}৳{row.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              {isDeposit ? '+' : '-'}৳{row.amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
                           </div>
 
                           <div className="flex items-start text-xs sm:text-sm">
                             <span className="w-28 text-blue-500 font-bold uppercase tracking-wider text-[11px] shrink-0">Balance -</span>
                             <span className="font-black text-blue-700 text-sm sm:text-base font-mono flex-1">
-                              ৳{(row.runningBalance || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              ৳{(row.runningBalance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
                           </div>
 
@@ -3103,19 +3208,19 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
                   <div className="flex justify-between text-gray-600">
                     <span>Opening Balance:</span>
                     <span className="font-medium text-gray-800">
-                      ৳{acc.openingBalance.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      ৳{acc.openingBalance.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
                   </div>
                   <div className="flex justify-between text-emerald-700">
                     <span>Total Inflows (+):</span>
                     <span className="font-bold">
-                      +৳{acc.totalDeposits.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      +৳{acc.totalDeposits.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
                   </div>
                   <div className="flex justify-between text-rose-700">
                     <span>Total Outflows (-):</span>
                     <span className="font-bold">
-                      -৳{acc.totalWithdrawals.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      -৳{acc.totalWithdrawals.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
                   </div>
                   {acc.remarks && (
@@ -3133,7 +3238,7 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
                   <span className={`text-lg sm:text-xl font-black tracking-tight leading-snug break-words ${
                     acc.netBalance < 0 ? 'text-rose-600' : 'text-gray-900'
                   }`}>
-                    {acc.netBalance < 0 ? '-' : ''}৳{Math.abs(acc.netBalance || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {acc.netBalance < 0 ? '-' : ''}৳{Math.abs(acc.netBalance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 </div>
 
@@ -3216,7 +3321,7 @@ const Statement = ({ currentUser, onDeleteConfirm }) => {
                     viewingTransaction.type === 'deposit' ? 'text-emerald-600' : 'text-rose-600'
                   }`}
                 >
-                  ৳{viewingTransaction.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  ৳{viewingTransaction.amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
               </div>
 
