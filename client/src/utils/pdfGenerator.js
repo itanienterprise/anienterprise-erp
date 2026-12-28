@@ -5887,7 +5887,40 @@ export const generateCustomerHistoryPDF = async (customer, historyData, summary,
                     : null;
 
                 if (existing) {
-                    existing.subItems.push(item);
+                    const itemProd = (item.product || '').trim().toLowerCase();
+                    const itemBrand = (item.brand && item.brand !== '-' ? item.brand : '').trim().toLowerCase();
+                    const itemRate = parseFloat(item.rate || 0);
+                    const itemReason = (item.reason || '').trim().toLowerCase();
+                    const matchingSub = existing.subItems.find(si => {
+                        const siProd = (si.product || '').trim().toLowerCase();
+                        const siBrand = (si.brand && si.brand !== '-' ? si.brand : '').trim().toLowerCase();
+                        const siRate = parseFloat(si.rate || 0);
+                        const siReason = (si.reason || '').trim().toLowerCase();
+                        return siProd === itemProd && siBrand === itemBrand && Math.abs(siRate - itemRate) < 0.001 && siReason === itemReason;
+                    });
+                    if (matchingSub) {
+                        const mergedQty = (parseFloat(matchingSub.quantity || matchingSub.qty) || 0) + (parseFloat(item.quantity || item.qty) || 0);
+                        matchingSub.quantity = mergedQty;
+                        matchingSub.qty = mergedQty;
+                        matchingSub.amount = (parseFloat(matchingSub.amount) || 0) + (parseFloat(item.amount) || 0);
+                        matchingSub.paid = (parseFloat(matchingSub.paid) || 0) + (parseFloat(item.paid) || 0);
+                        matchingSub.discount = (parseFloat(matchingSub.discount) || 0) + (parseFloat(item.discount) || 0);
+                        if (item.type === 'return') {
+                            matchingSub.returnExpense = (parseFloat(matchingSub.returnExpense) || 0) + (parseFloat(item.returnExpense) || 0);
+                        }
+                        const prevTruck = parseFloat(matchingSub.truck !== undefined && matchingSub.truck !== null && matchingSub.truck !== '' ? matchingSub.truck : (matchingSub.truckNo || 0));
+                        const addTruck = parseFloat(item.truck !== undefined && item.truck !== null && item.truck !== '' ? item.truck : (item.truckNo || 0));
+                        if (!isNaN(prevTruck) && !isNaN(addTruck) && (prevTruck > 0 || addTruck > 0)) {
+                            matchingSub.truck = prevTruck + addTruck;
+                        }
+                        const existingNote = matchingSub.remarks || matchingSub.note || matchingSub.reference || matchingSub.narration || '';
+                        const itemNote = item.remarks || item.note || item.reference || item.narration || '';
+                        if (itemNote && !existingNote.includes(itemNote)) {
+                            matchingSub.remarks = existingNote ? `${existingNote}, ${itemNote}` : itemNote;
+                        }
+                    } else {
+                        existing.subItems.push({ ...item });
+                    }
                     existing.totalAmount = (parseFloat(existing.totalAmount) || 0) + (parseFloat(item.amount) || 0);
                     existing.totalPaid = (parseFloat(existing.totalPaid) || 0) + (parseFloat(item.paid || item.truckFare) || 0);
                     existing.totalDiscount = (parseFloat(existing.totalDiscount) || 0) + (parseFloat(item.discount) || 0);
@@ -5902,7 +5935,7 @@ export const generateCustomerHistoryPDF = async (customer, historyData, summary,
                 acc.push({
                     ...item,
                     refNo: refNo || (item.invoiceNo || item.lcNo || item.purchaseNo || item.receiptNo || '-'),
-                    subItems: [item],
+                    subItems: [{ ...item }],
                     totalAmount: parseFloat(item.amount || 0),
                     totalPaid: parseFloat(item.paid || item.truckFare || 0),
                     totalDiscount: parseFloat(item.discount || 0),
