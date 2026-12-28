@@ -1105,14 +1105,14 @@ const Customer = ({
 
         const finalInHouseQty = matchingStocks.length > 0
             ? totalStockQty
-            : (prQty > 0
-                ? prQty
-                : parseFloat((b?.inHouseQuantity ?? b?.inHouseQty ?? b?.inhouseQty ?? b?.qty ?? item?.qty ?? item?.quantity ?? p?.quantity ?? p?.qty) || 0));
+            : (prQty > 0 ? prQty : 0);
 
         const rate = parseFloat((b?.rate ?? item?.rate ?? p?.rate) || 0);
         const origTotal = parseFloat((b?.total ?? item?.total ?? item?.amount ?? p?.totalAmount ?? p?.amount) || 0);
         const origQty = parseFloat((b?.qty ?? b?.quantity ?? item?.qty ?? item?.quantity ?? p?.quantity ?? p?.qty) || 0);
-        const amount = (rate > 0 && finalInHouseQty > 0) ? (finalInHouseQty * rate) : (origQty > 0 ? (origTotal * (finalInHouseQty / origQty)) : origTotal);
+        const amount = finalInHouseQty <= 0
+            ? 0
+            : (rate > 0 ? (finalInHouseQty * rate) : (origQty > 0 ? (origTotal * (finalInHouseQty / origQty)) : 0));
 
         return { quantity: finalInHouseQty, rate, amount };
     };
@@ -1121,7 +1121,8 @@ const Customer = ({
         if (!viewData) return { prEntries: [], coveredPurchaseNos: new Set() };
 
         const matchedPRs = (purchaseReceivesList || []).filter(pr => {
-            if ((pr.status || '').toLowerCase() === 'requested') return false;
+            const prStatus = (pr.status || '').toLowerCase();
+            if (prStatus === 'requested' || prStatus === 'rejected') return false;
             const prCustId = (pr.customerId || '').toString().trim();
             const vId = (viewData?._id || '').toString().trim();
             const vCode = (viewData?.customerId || '').toString().trim().toLowerCase();
@@ -1203,7 +1204,8 @@ const Customer = ({
         const { prEntries, coveredPurchaseNos } = getPRHistoryEntries(viewData);
 
         const matchedPurchases = (purchasesList || []).filter(p => {
-            if ((p.status || '').toLowerCase() === 'requested') return false;
+            const pStatus = (p.status || '').toLowerCase();
+            if (pStatus === 'requested' || pStatus === 'rejected') return false;
             const pNo = (p.purchaseNo || p.invoiceNo || '').trim().toUpperCase();
             if (pNo && coveredPurchaseNos.has(pNo)) return false;
 
@@ -1281,7 +1283,7 @@ const Customer = ({
                 warehouse: p.warehouse || '-',
                 status: p.status || 'Completed'
             }];
-        });
+        }).filter(entry => (parseFloat(entry.quantity) || 0) > 0);
 
         const sales = (rawSalesWithUpdatedPrices || []).map(s => ({
             ...s,
@@ -1619,7 +1621,8 @@ const Customer = ({
         const { prEntries, coveredPurchaseNos } = getPRHistoryEntries(viewData);
 
         const matchedPurchases = (purchasesList || []).filter(p => {
-            if ((p.status || '').toLowerCase() === 'requested') return false;
+            const pStatus = (p.status || '').toLowerCase();
+            if (pStatus === 'requested' || pStatus === 'rejected') return false;
             const pNo = (p.purchaseNo || p.invoiceNo || '').trim().toUpperCase();
             if (pNo && coveredPurchaseNos.has(pNo)) return false;
 
@@ -1703,7 +1706,7 @@ const Customer = ({
                 truck: p.truck || p.truckNo || '',
                 sortDate: new Date(p.date)
             }];
-        });
+        }).filter(entry => (parseFloat(entry.quantity) || 0) > 0);
 
         const purchases = [...prEntries, ...matchedPurchases];
 
@@ -1813,7 +1816,7 @@ const Customer = ({
         });
 
         return { combinedHistory: sorted, openingBalance: computedOpeningBalance };
-    }, [viewData, purchasesList, rawSalesWithUpdatedPrices, matchedReturns, historySearchQuery, historyFilters, historySortConfig]);
+    }, [viewData, purchasesList, stockList, purchaseReceivesList, rawSalesWithUpdatedPrices, matchedReturns, historySearchQuery, historyFilters, historySortConfig]);
 
     const isFiltered = useMemo(() => {
         return !!(

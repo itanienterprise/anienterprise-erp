@@ -524,7 +524,8 @@ export const computeCustomerBalance = (c, { salesRecords = [], purchasesList = [
     if (purchaseReceivesList && purchaseReceivesList.length > 0) {
         for (let i = 0; i < purchaseReceivesList.length; i++) {
             const pr = purchaseReceivesList[i];
-            if ((pr.status || '').toLowerCase() === 'requested') continue;
+            const prStatus = (pr.status || '').toLowerCase();
+            if (prStatus === 'requested' || prStatus === 'rejected') continue;
             if (targetCutoff) {
                 const prDate = getIsoDateString(pr.date);
                 if (prDate && prDate >= targetCutoff) continue;
@@ -608,21 +609,22 @@ export const computeCustomerBalance = (c, { salesRecords = [], purchasesList = [
 
             const finalInHouseQty = matchingStocks.length > 0
                 ? totalStockQty
-                : (prQty > 0
-                    ? prQty
-                    : parseFloat((b?.inHouseQuantity ?? b?.inHouseQty ?? b?.inhouseQty ?? b?.qty ?? item?.qty ?? item?.quantity ?? p?.quantity ?? p?.qty) || 0));
+                : (prQty > 0 ? prQty : 0);
 
             const rate = parseFloat((b?.rate ?? item?.rate ?? p?.rate) || 0);
             const origTotal = parseFloat((b?.total ?? item?.total ?? item?.amount ?? p?.totalAmount ?? p?.amount) || 0);
             const origQty = parseFloat((b?.qty ?? b?.quantity ?? item?.qty ?? item?.quantity ?? p?.quantity ?? p?.qty) || 0);
-            const amount = (rate > 0 && finalInHouseQty > 0) ? (finalInHouseQty * rate) : (origQty > 0 ? (origTotal * (finalInHouseQty / origQty)) : origTotal);
+            const amount = finalInHouseQty <= 0
+                ? 0
+                : (rate > 0 ? (finalInHouseQty * rate) : (origQty > 0 ? (origTotal * (finalInHouseQty / origQty)) : 0));
 
             return { quantity: finalInHouseQty, rate, amount };
         };
 
         for (let i = 0; i < purchasesList.length; i++) {
             const p = purchasesList[i];
-            if ((p.status || '').toLowerCase() === 'requested') continue;
+            const pStatus = (p.status || '').toLowerCase();
+            if (pStatus === 'requested' || pStatus === 'rejected') continue;
             if (targetCutoff) {
                 const pDate = getIsoDateString(p.date);
                 if (pDate && pDate >= targetCutoff) continue;
@@ -656,12 +658,14 @@ export const computeCustomerBalance = (c, { salesRecords = [], purchasesList = [
                             for (let k = 0; k < item.brandEntries.length; k++) {
                                 const b = item.brandEntries[k];
                                 const res = resolvePurchaseItem(p, item, b);
+                                if (res.quantity <= 0) continue;
                                 const paid = parseFloat(p.paid || p.paidAmount || item.paid || item.paidAmount || 0);
                                 const disc = parseFloat(p.discount || 0);
                                 purchasesBalance += (res.amount - paid - disc);
                             }
                         } else {
                             const res = resolvePurchaseItem(p, item, null);
+                            if (res.quantity <= 0) continue;
                             const paid = parseFloat(p.paid || p.paidAmount || item.paid || item.paidAmount || 0);
                             const disc = parseFloat(p.discount || 0);
                             purchasesBalance += (res.amount - paid - disc);
@@ -669,9 +673,11 @@ export const computeCustomerBalance = (c, { salesRecords = [], purchasesList = [
                     }
                 } else {
                     const res = resolvePurchaseItem(p, null, null);
-                    const paid = parseFloat(p.paid || p.paidAmount || 0);
-                    const disc = parseFloat(p.discount || 0);
-                    purchasesBalance += (res.amount - paid - disc);
+                    if (res.quantity > 0) {
+                        const paid = parseFloat(p.paid || p.paidAmount || 0);
+                        const disc = parseFloat(p.discount || 0);
+                        purchasesBalance += (res.amount - paid - disc);
+                    }
                 }
             }
         }

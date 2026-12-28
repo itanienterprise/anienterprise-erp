@@ -2174,18 +2174,21 @@ export const generateSaleInvoicePDF = async (sale, allCustomers = [], docType = 
             let pList = [];
             let salesList = [];
             let returnsList = [];
+            let stockList = [];
             try {
-                const [prRes, pRes, sRes, rRes] = await Promise.all([
+                const [prRes, pRes, sRes, rRes, stRes] = await Promise.all([
                     getCachedOrFetchList(['purchase-receives'], '/api/purchase-receives'),
                     getCachedOrFetchList(['purchases'], '/api/purchases'),
                     getCachedOrFetchList(['sales'], '/api/sales'),
-                    getCachedOrFetchList(['returns'], '/api/returns')
+                    getCachedOrFetchList(['returns'], '/api/returns'),
+                    getCachedOrFetchList(['stock'], '/api/stock')
                 ]);
                 prList = prRes;
                 pList = pRes;
                 salesList = sRes;
                 invoiceSalesList = sRes;
                 returnsList = rRes;
+                stockList = stRes;
             } catch (e) {
                 console.warn('Could not fetch records for invoice balance calculation:', e);
             }
@@ -2229,7 +2232,8 @@ export const generateSaleInvoicePDF = async (sale, allCustomers = [], docType = 
 
             // 1. Matched Purchase Receives
             const matchedPRs = prList.filter(pr => {
-                if ((pr.status || '').toLowerCase() === 'requested') return false;
+                const prStatus = (pr.status || '').toLowerCase();
+                if (prStatus === 'requested' || prStatus === 'rejected') return false;
                 const prCustId = (pr.customerId || '').toString().trim();
                 if (prCustId) {
                     return prCustId === cIdStr || (cCode && prCustId.toLowerCase() === cCode);
@@ -2296,9 +2300,33 @@ export const generateSaleInvoicePDF = async (sale, allCustomers = [], docType = 
 
             const coveredPurchaseNos = new Set(prEntries.map(e => (e.purchaseNo || '').trim().toUpperCase()));
 
-            // 2. Matched Purchases (excluding those already covered in PR)
+            // 2. Matched Purchases (excluding those already covered in PR, and only if received into stock)
+            const resolveStockReceivedPurchase = (p, item, b) => {
+                const pNo = (p?.purchaseNo || p?.invoiceNo || 'PUR-0000').trim().toUpperCase();
+                const pName = (item?.productName || item?.product || p?.productName || p?.product || '').trim().toLowerCase();
+                const bName = (b?.brand || p?.brand || '').trim().toLowerCase();
+
+                const matchingStocks = (stockList || []).filter(s =>
+                    (s.status || '').toLowerCase() === 'accepted' &&
+                    ((s.lcNo || '').trim().toUpperCase() === pNo || (s.purchaseNo || '').trim().toUpperCase() === pNo) &&
+                    (!pName || (s.productName || s.product || '').trim().toLowerCase() === pName) &&
+                    (!bName || (s.brand || '').trim().toLowerCase() === bName)
+                );
+                const totalStockQty = matchingStocks.reduce((sum, s) => sum + parseFloat((s.inHouseQuantity ?? s.quantity) || 0), 0);
+                if (matchingStocks.length === 0 || totalStockQty <= 0) {
+                    return { quantity: 0, amount: 0 };
+                }
+
+                const rate = parseFloat((b?.rate ?? item?.rate ?? p?.rate) || 0);
+                const origTotal = parseFloat((b?.total ?? item?.total ?? item?.amount ?? p?.totalAmount ?? p?.amount) || 0);
+                const origQty = parseFloat((b?.qty ?? b?.quantity ?? item?.qty ?? item?.quantity ?? p?.quantity ?? p?.qty) || 0);
+                const amount = rate > 0 ? (totalStockQty * rate) : (origQty > 0 ? (origTotal * (totalStockQty / origQty)) : 0);
+                return { quantity: totalStockQty, amount };
+            };
+
             const matchedPurchases = pList.filter(p => {
-                if ((p.status || '').toLowerCase() === 'requested') return false;
+                const pStatus = (p.status || '').toLowerCase();
+                if (pStatus === 'requested' || pStatus === 'rejected') return false;
                 const pNo = (p.purchaseNo || p.invoiceNo || '').trim().toUpperCase();
                 if (pNo && coveredPurchaseNos.has(pNo)) return false;
 
@@ -2318,18 +2346,54 @@ export const generateSaleInvoicePDF = async (sale, allCustomers = [], docType = 
                 return false;
             }).flatMap(p => {
                 const pNo = p.purchaseNo || p.invoiceNo || 'PUR-0000';
+                if (p.items && Array.isArray(p.items)) {
+                    return p.items.flatMap(item => {
+                        if (item.brandEntries && Array.isArray(item.brandEntries)) {
+                            return item.brandEntries.map(b => {
+                                const res = resolveStockReceivedPurchase(p, item, b);
+                                return {
+                                    _id: `${p._id}-${item.productName}-${b.brand}`,
+                                    purchaseNo: pNo,
+                                    invoiceNo: pNo,
+                                    date: p.date,
+                                    createdAt: p.createdAt,
+                                    quantity: res.quantity,
+                                    amount: res.amount,
+                                    discount: p.discount || 0,
+                                    paid: p.paid || p.paidAmount || item.paid || item.paidAmount || 0,
+                                    type: 'purchase'
+                                };
+                            });
+                        }
+                        const res = resolveStockReceivedPurchase(p, item, null);
+                        return [{
+                            _id: `${p._id}-${item.productName}`,
+                            purchaseNo: pNo,
+                            invoiceNo: pNo,
+                            date: p.date,
+                            createdAt: p.createdAt,
+                            quantity: res.quantity,
+                            amount: res.amount,
+                            discount: p.discount || 0,
+                            paid: p.paid || p.paidAmount || item.paid || item.paidAmount || 0,
+                            type: 'purchase'
+                        }];
+                    });
+                }
+                const res = resolveStockReceivedPurchase(p, null, null);
                 return [{
                     _id: p._id,
                     purchaseNo: pNo,
                     invoiceNo: pNo,
                     date: p.date,
                     createdAt: p.createdAt,
-                    amount: p.totalAmount || p.amount || 0,
+                    quantity: res.quantity,
+                    amount: res.amount,
                     discount: p.discount || 0,
                     paid: p.paid || p.paidAmount || 0,
                     type: 'purchase'
                 }];
-            });
+            }).filter(entry => (parseFloat(entry.quantity) || 0) > 0);
 
             // 3. Matched Sales with Multi-Products and Brand Entries fully expanded
             const salesHistory = [];
