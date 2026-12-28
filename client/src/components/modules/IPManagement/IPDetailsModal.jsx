@@ -420,7 +420,12 @@ export const IPDetailsModal = ({
         return false;
     };
 
-    const relatedLCs = lcRecords.filter(lc => isLcLinkedToIpModal(lc, ipRecord));
+    const isValidLcStatusModal = (lc) => {
+        const st = (lc?.status || '').toLowerCase();
+        return !st.includes('rejected') && st !== 'requested';
+    };
+    const validLcRecordsModal = (lcRecords || []).filter(isValidLcStatusModal);
+    const relatedLCs = validLcRecordsModal.filter(lc => isLcLinkedToIpModal(lc, ipRecord));
 
     // Linked PIs matching this IP (supporting original, revisions, and active currentPi)
     const relatedPIs = useMemo(() => {
@@ -457,6 +462,77 @@ export const IPDetailsModal = ({
         return list;
     }, [piRecords, ipRecord?.ipNumber, currentPi]);
 
+    const getStockRecordOwnQtyKg = (s) => {
+        const itemSubtotal = (s.entries || []).reduce((iSum, item) => iSum + parseNum(item.inHouseQuantity || item.quantity), 0);
+        if (itemSubtotal > 0) return itemSubtotal;
+        const inHouse = parseNum(s.inHouseQuantity);
+        if (inHouse > 0) return inHouse;
+        const qty = parseNum(s.quantity);
+        if (qty > 0) return qty;
+        return 0;
+    };
+
+    const sumStockReceiveQtyKg = (stocks) => {
+        let total = 0;
+        const legacySeen = new Set();
+        (stocks || []).forEach(s => {
+            const ownQty = getStockRecordOwnQtyKg(s);
+            if (ownQty > 0) {
+                total += ownQty;
+                return;
+            }
+            const lcTotal = parseNum(s.totalLcQuantity);
+            if (lcTotal > 0) {
+                const rawDate = s.date || s.receiveDate || s.createdAt || '';
+                const dateStr = typeof rawDate === 'string' && rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
+                const legacyKey = `${dateStr}_${lcTotal}`;
+                if (!legacySeen.has(legacyKey)) {
+                    legacySeen.add(legacyKey);
+                    total += lcTotal;
+                }
+            }
+        });
+        return total;
+    };
+
+    const getBorderSaleQtyForLc = (s, lcNoClean) => {
+        const items = Array.isArray(s.items) ? s.items : [];
+        let hasOtherLc = false;
+        let matchedLcQty = 0;
+        let hasAnyItemLc = false;
+
+        items.forEach(item => {
+            const bEntries = Array.isArray(item.brandEntries) ? item.brandEntries : [];
+            if (bEntries.length > 0) {
+                bEntries.forEach(b => {
+                    const bLc = cleanLc(b.lcNo || item.lcNo || s.lcNo || s.lcNumber || s.lc_no);
+                    if (bLc) {
+                        hasAnyItemLc = true;
+                        if (bLc === lcNoClean) matchedLcQty += parseNum(b.quantity);
+                        else hasOtherLc = true;
+                    }
+                });
+            } else {
+                const iLc = cleanLc(item.lcNo || s.lcNo || s.lcNumber || s.lc_no);
+                if (iLc) {
+                    hasAnyItemLc = true;
+                    if (iLc === lcNoClean) matchedLcQty += parseNum(item.quantity);
+                    else hasOtherLc = true;
+                }
+            }
+        });
+
+        if (hasAnyItemLc && hasOtherLc) {
+            return matchedLcQty;
+        }
+
+        const itemSubtotal = items.reduce((iSum, item) => {
+            const brandSubtotal = (item.brandEntries || []).reduce((bSum, b) => bSum + parseNum(b.quantity), 0);
+            return iSum + (brandSubtotal || parseNum(item.quantity));
+        }, 0);
+        return parseNum(s.currentTotalQty) || parseNum(s.totalQuantity) || parseNum(s.totalQty) || parseNum(s.qty) || parseNum(s.quantity) || parseNum(s.total) || itemSubtotal;
+    };
+
     const getLcReceiveQty = (lc) => {
         if (!lc) return 0;
         const lcNoClean = cleanLc(lc.lcNo);
@@ -467,29 +543,14 @@ export const IPDetailsModal = ({
             return parseNum(lc.updatedLcReceive);
         }
 
-        const receiptsMapForBalance = {};
-        allStockRecords
-            .filter(s => {
-                const recordLcNoClean = cleanLc(s.lcNo);
-                const status = (s.status || '').toLowerCase();
-                return recordLcNoClean === lcNoClean && (status === 'accepted' || status === 'in stock');
-            })
-            .forEach(s => {
-                const rawDate = s.date || s.receiveDate || s.createdAt || '';
-                const dateStr = typeof rawDate === 'string' && rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
-                const groupVal = s.totalLcQuantity || s.billOfEntry || s.totalLcTruck || s.truckNo || s.truck || 'single';
-                const key = `${dateStr}_${groupVal}`;
-
-                if (!receiptsMapForBalance[key]) {
-                    const itemSubtotal = (s.entries || []).reduce((iSum, item) => iSum + parseNum(item.inHouseQuantity || item.quantity), 0);
-                    receiptsMapForBalance[key] = parseNum(s.totalLcQuantity) || itemSubtotal || parseNum(s.inHouseQuantity) || parseNum(s.quantity);
-                } else {
-                    if (!s.totalLcQuantity) {
-                        receiptsMapForBalance[key] += parseNum(s.inHouseQuantity) || parseNum(s.quantity);
-                    }
-                }
-            });
-        const receivedQtyKg = Object.values(receiptsMapForBalance).reduce((sum, qty) => sum + qty, 0);
+        const matchedStocks = allStockRecords.filter(s => {
+            const rawLc = String(s.lcNo || '').trim().toUpperCase();
+            if (!rawLc || rawLc.startsWith('PUR-') || rawLc === 'PURCHASE' || s.requestedBy === 'PurchaseReceive') return false;
+            const recordLcNoClean = cleanLc(rawLc);
+            const status = (s.status || '').toLowerCase();
+            return recordLcNoClean === lcNoClean && (status === 'accepted' || status === 'in stock');
+        });
+        const receivedQtyKg = sumStockReceiveQtyKg(matchedStocks);
 
         const borderSaleQtyKg = allSalesRecords
             .filter(s => {
@@ -505,26 +566,24 @@ export const IPDetailsModal = ({
                 const isValidStatus = !status.includes('rejected') && status !== 'requested';
                 return matchesLc && isValidStatus && isBorder;
             })
-            .reduce((sum, s) => {
-                const itemSubtotal = (s.items || []).reduce((iSum, item) => {
-                    const brandSubtotal = (item.brandEntries || []).reduce((bSum, b) => bSum + parseNum(b.quantity), 0);
-                    return iSum + (brandSubtotal || parseNum(item.quantity));
-                }, 0);
-                const qty = parseNum(s.currentTotalQty) || parseNum(s.totalQuantity) || parseNum(s.totalQty) || parseNum(s.qty) || parseNum(s.quantity) || parseNum(s.total) || itemSubtotal;
-                return sum + qty;
-            }, 0);
+            .reduce((sum, s) => sum + getBorderSaleQtyForLc(s, lcNoClean), 0);
 
-        return receivedQtyKg + borderSaleQtyKg;
+        return Math.round((receivedQtyKg + borderSaleQtyKg) * 100) / 100;
     };
 
     const getLcReceiveQtyForIp = (lc) => {
         const totalConsumption = getLcReceiveQty(lc);
+        if (totalConsumption <= 0) return 0;
         const targetIpNo = String(ipRecord.ipNumber || '').trim();
         const targetIpNoClean = cleanLc(targetIpNo);
 
-        const lcIpNos = Array.isArray(lc.ipNumbers) && lc.ipNumbers.length > 0
+        let lcIpNos = Array.isArray(lc.ipNumbers) && lc.ipNumbers.length > 0
             ? lc.ipNumbers.map(s => String(s).trim()).filter(Boolean)
             : (lc.ipNo ? lc.ipNo.split(',').map(s => s.trim()).filter(Boolean) : []);
+
+        if (lcIpNos.length === 0) {
+            lcIpNos = (ipRecords || []).filter(ip => isLcLinkedToIpModal(lc, ip)).map(ip => String(ip.ipNumber || '').trim()).filter(Boolean);
+        }
 
         if (lcIpNos.length <= 1) {
             return totalConsumption;
@@ -540,11 +599,11 @@ export const IPDetailsModal = ({
             const consumedFromIp = Math.min(allocatedQtyForIp, remainingConsumption);
             remainingConsumption = Math.max(0, remainingConsumption - consumedFromIp);
 
-            if (ipNo === targetIpNo || cleanLc(ipNo) === targetIpNoClean) {
+            if (ipNo === targetIpNo || cleanLc(ipNo) === targetIpNoClean || (ipRecordForNo && cleanLc(ipRecordForNo.ipNumber) === targetIpNoClean)) {
                 return consumedFromIp;
             }
         }
-        return totalConsumption;
+        return 0;
     };
 
     const getLcConsumptionFromIp = (stateOrLc, parentLc, includeTolerance = true, targetIp = null) => {
@@ -575,7 +634,7 @@ export const IPDetailsModal = ({
         if (lcIpNos.length <= 1) return totalQtyKg;
         if (!lcIpNos.some(n => n === targetIpNo || (cleanLc(n) && cleanLc(n) === targetIpNoClean))) return totalQtyKg;
 
-        const sortedLcs = [...lcRecords].sort((a, b) => new Date(a.openingDate || a.createdAt || 0) - new Date(b.openingDate || b.createdAt || 0));
+        const sortedLcs = [...validLcRecordsModal].sort((a, b) => new Date(a.openingDate || a.createdAt || 0) - new Date(b.openingDate || b.createdAt || 0));
 
         const tempCaps = {};
         (ipRecords || []).forEach(ip => {

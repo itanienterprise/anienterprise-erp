@@ -675,7 +675,9 @@ function IPManagement({
     const stockByLc = useMemo(() => {
         const map = {};
         (allStockRecords || []).forEach(s => {
-            const lcClean = cleanLc(s.lcNo);
+            const rawLc = String(s.lcNo || '').trim().toUpperCase();
+            if (!rawLc || rawLc.startsWith('PUR-') || rawLc === 'PURCHASE' || s.requestedBy === 'PurchaseReceive') return;
+            const lcClean = cleanLc(rawLc);
             if (!lcClean) return;
             const status = (s.status || '').toLowerCase();
             if (status !== 'accepted' && status !== 'in stock') return;
@@ -713,6 +715,79 @@ function IPManagement({
         return map;
     }, [allSalesRecords]);
 
+    // Resolve a single stock record's own received quantity in kg (aligned with LCManagement.jsx)
+    const getStockRecordOwnQtyKg = (s) => {
+        const itemSubtotal = (s.entries || []).reduce((iSum, item) => iSum + parseNum(item.inHouseQuantity || item.quantity), 0);
+        if (itemSubtotal > 0) return itemSubtotal;
+        const inHouse = parseNum(s.inHouseQuantity);
+        if (inHouse > 0) return inHouse;
+        const qty = parseNum(s.quantity);
+        if (qty > 0) return qty;
+        return 0;
+    };
+
+    const sumStockReceiveQtyKg = (stocks) => {
+        let total = 0;
+        const legacySeen = new Set();
+        (stocks || []).forEach(s => {
+            const ownQty = getStockRecordOwnQtyKg(s);
+            if (ownQty > 0) {
+                total += ownQty;
+                return;
+            }
+            const lcTotal = parseNum(s.totalLcQuantity);
+            if (lcTotal > 0) {
+                const rawDate = s.date || s.receiveDate || s.createdAt || '';
+                const dateStr = typeof rawDate === 'string' && rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
+                const legacyKey = `${dateStr}_${lcTotal}`;
+                if (!legacySeen.has(legacyKey)) {
+                    legacySeen.add(legacyKey);
+                    total += lcTotal;
+                }
+            }
+        });
+        return total;
+    };
+
+    // Resolve border sale qty for a specific LC (avoids double-counting on multi-LC border sales)
+    const getBorderSaleQtyForLc = (s, lcNoClean) => {
+        const items = Array.isArray(s.items) ? s.items : [];
+        let hasOtherLc = false;
+        let matchedLcQty = 0;
+        let hasAnyItemLc = false;
+
+        items.forEach(item => {
+            const bEntries = Array.isArray(item.brandEntries) ? item.brandEntries : [];
+            if (bEntries.length > 0) {
+                bEntries.forEach(b => {
+                    const bLc = cleanLc(b.lcNo || item.lcNo || s.lcNo || s.lcNumber || s.lc_no);
+                    if (bLc) {
+                        hasAnyItemLc = true;
+                        if (bLc === lcNoClean) matchedLcQty += parseNum(b.quantity);
+                        else hasOtherLc = true;
+                    }
+                });
+            } else {
+                const iLc = cleanLc(item.lcNo || s.lcNo || s.lcNumber || s.lc_no);
+                if (iLc) {
+                    hasAnyItemLc = true;
+                    if (iLc === lcNoClean) matchedLcQty += parseNum(item.quantity);
+                    else hasOtherLc = true;
+                }
+            }
+        });
+
+        if (hasAnyItemLc && hasOtherLc) {
+            return matchedLcQty;
+        }
+
+        const itemSubtotal = items.reduce((iSum, item) => {
+            const brandSubtotal = (item.brandEntries || []).reduce((bSum, b) => bSum + parseNum(b.quantity), 0);
+            return iSum + (brandSubtotal || parseNum(item.quantity));
+        }, 0);
+        return parseNum(s.currentTotalQty) || parseNum(s.totalQuantity) || parseNum(s.totalQty) || parseNum(s.qty) || parseNum(s.quantity) || parseNum(s.total) || itemSubtotal;
+    };
+
     // Calculate total receive quantity for an LC (with updatedLcReceive override support)
     const getLcReceiveQty = (lc) => {
         if (!lc) return 0;
@@ -724,81 +799,13 @@ function IPManagement({
             return parseNum(lc.updatedLcReceive);
         }
 
-        const receiptsMapForBalance = {};
         const matchedStocks = stockByLc[lcNoClean] || [];
-        matchedStocks.forEach(s => {
-            const rawDate = s.date || s.receiveDate || s.createdAt || '';
-            const dateStr = typeof rawDate === 'string' && rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
-            const groupVal = s.totalLcQuantity || s.billOfEntry || s.totalLcTruck || s.truckNo || s.truck || 'single';
-            const key = `${dateStr}_${groupVal}`;
-
-            if (!receiptsMapForBalance[key]) {
-                const itemSubtotal = (s.entries || []).reduce((iSum, item) => iSum + parseNum(item.inHouseQuantity || item.quantity), 0);
-                receiptsMapForBalance[key] = parseNum(s.totalLcQuantity) || itemSubtotal || parseNum(s.inHouseQuantity) || parseNum(s.quantity);
-            } else {
-                if (!s.totalLcQuantity) {
-                    receiptsMapForBalance[key] += parseNum(s.inHouseQuantity) || parseNum(s.quantity);
-                }
-            }
-        });
-        const receivedQtyKg = Object.values(receiptsMapForBalance).reduce((sum, qty) => sum + qty, 0);
+        const receivedQtyKg = sumStockReceiveQtyKg(matchedStocks);
 
         const matchedSales = borderSalesByLc[lcNoClean] || [];
-        const borderSaleQtyKg = matchedSales.reduce((sum, s) => {
-            const itemSubtotal = (s.items || []).reduce((iSum, item) => {
-                const brandSubtotal = (item.brandEntries || []).reduce((bSum, b) => bSum + parseNum(b.quantity), 0);
-                return iSum + (brandSubtotal || parseNum(item.quantity));
-            }, 0);
-            const qty = parseNum(s.currentTotalQty) || parseNum(s.totalQuantity) || parseNum(s.totalQty) || parseNum(s.qty) || parseNum(s.quantity) || parseNum(s.total) || itemSubtotal;
-            return sum + qty;
-        }, 0);
+        const borderSaleQtyKg = matchedSales.reduce((sum, s) => sum + getBorderSaleQtyForLc(s, lcNoClean), 0);
 
         return Math.round((receivedQtyKg + borderSaleQtyKg) * 100) / 100;
-    };
-
-    const getLcReceiveQtyForIp = (lc, targetIp) => {
-        const totalConsumption = getLcReceiveQty(lc);
-        const targetIpNo = String(targetIp?.ipNumber || '').trim();
-        const targetIpNoClean = cleanLc(targetIpNo);
-
-        const lcIpNos = Array.isArray(lc.ipNumbers) && lc.ipNumbers.length > 0
-            ? lc.ipNumbers.map(s => String(s).trim()).filter(Boolean)
-            : (lc.ipNo ? lc.ipNo.split(',').map(s => s.trim()).filter(Boolean) : []);
-
-        if (lcIpNos.length <= 1) {
-            return totalConsumption;
-        }
-
-        let remainingConsumption = totalConsumption;
-        for (const ipNo of lcIpNos) {
-            const ipRecordForNo = (ipRecords || []).find(ip => {
-                const num = String(ip.ipNumber || '').trim();
-                return num === ipNo || (cleanLc(num) && cleanLc(num) === cleanLc(ipNo));
-            }) || targetIp;
-            const prodKey = ipRecordForNo?.productName || '';
-            let baseQtyKg = 0;
-            if (Array.isArray(lc.productsList) && lc.productsList.length > 0) {
-                const matched = prodKey ? lc.productsList.filter(p => (p.productName || '').toLowerCase().includes(prodKey.toLowerCase())) : lc.productsList;
-                if (matched.length > 0) {
-                    baseQtyKg = matched.reduce((sum, p) => {
-                        const q = parseNum(p.quantity);
-                        return sum + (q < 50000 ? q * 1000 : q);
-                    }, 0);
-                }
-            }
-            if (baseQtyKg === 0) {
-                const q = parseNum(lc.quantity || lc.totalQuantity || lc.lcQuantity);
-                if (q > 0) baseQtyKg = q < 50000 ? q * 1000 : q;
-            }
-            const allocatedQtyForIp = baseQtyKg;
-            const consumedFromIp = Math.min(allocatedQtyForIp, remainingConsumption);
-            remainingConsumption = Math.max(0, remainingConsumption - consumedFromIp);
-
-            if (ipNo === targetIpNo || cleanLc(ipNo) === targetIpNoClean) {
-                return consumedFromIp;
-            }
-        }
-        return totalConsumption;
     };
 
     // Calculate dynamic remaining quantity for each IP using sequential consumption.
@@ -929,12 +936,18 @@ function IPManagement({
 
 
         // --- Step 1: Compute LC REM per IP using sequential FIFO multi-IP deduction ---
+        const isValidLcStatus = (lc) => {
+            const st = (lc?.status || '').toLowerCase();
+            return !st.includes('rejected') && st !== 'requested';
+        };
+        const validLcRecords = (lcRecords || []).filter(isValidLcStatus);
+
         const lcRemMap = {}; // ipNumber -> LC REM value
         ipRecords.forEach(ip => {
             lcRemMap[ip.ipNumber] = parseNum(ip.quantity) || 0;
         });
 
-        const sortedLcRecords = [...lcRecords].sort((a, b) => new Date(a.openingDate || a.createdAt || 0) - new Date(b.openingDate || b.createdAt || 0));
+        const sortedLcRecords = [...validLcRecords].sort((a, b) => new Date(a.openingDate || a.createdAt || 0) - new Date(b.openingDate || b.createdAt || 0));
 
         // Track allocated quantity per (lc, ip)
         const lcIpAllocatedMap = {};
@@ -983,12 +996,18 @@ function IPManagement({
             let remainingLcQtyToDeduct = baseLcQtyKg;
             for (const ip of linkedIpsForLc) {
                 if (remainingLcQtyToDeduct <= 0) break;
-                const extraForThisIp = (isToleranceEnabled && ip.ipNumber === toleranceIpNo) ? toleranceQtyKg : 0;
+                const isTolIp = isToleranceEnabled && (
+                    ip.ipNumber === toleranceIpNo ||
+                    (cleanLc(ip.ipNumber) && cleanLc(ip.ipNumber) === cleanLc(toleranceIpNo))
+                );
+                const extraForThisIp = isTolIp ? toleranceQtyKg : 0;
                 const totalForThisIp = remainingLcQtyToDeduct + extraForThisIp;
                 const currentAvail = lcRemMap[ip.ipNumber] || 0;
-                const toDeduct = Math.min(currentAvail, totalForThisIp);
-                lcRemMap[ip.ipNumber] = Math.max(0, currentAvail - toDeduct);
-                remainingLcQtyToDeduct -= Math.max(0, toDeduct - extraForThisIp);
+                const capForThisIp = currentAvail + extraForThisIp;
+                const toDeduct = Math.min(capForThisIp, totalForThisIp);
+                const baseDeduct = Math.max(0, toDeduct - extraForThisIp);
+                lcRemMap[ip.ipNumber] = Math.max(0, currentAvail - baseDeduct);
+                remainingLcQtyToDeduct = Math.max(0, remainingLcQtyToDeduct - baseDeduct);
 
                 if (lcId1) lcIpAllocatedMap[`${lcId1}_${ip.ipNumber}`] = toDeduct;
                 if (lcId2) lcIpAllocatedMap[`${lcId2}_${ip.ipNumber}`] = toDeduct;
@@ -1047,7 +1066,7 @@ function IPManagement({
 
         // --- Step 2: Enrich each IP record with computed values ---
         return ipRecords.map(ip => {
-            const relatedLcs = lcRecords.filter(lc => isLcLinkedToIp(lc, ip));
+            const relatedLcs = validLcRecords.filter(lc => isLcLinkedToIp(lc, ip));
             const ipQty = parseNum(ip.quantity) || 0;
 
             // Total IP Qty consumed by all LCs linked to this IP (including tolerance)
