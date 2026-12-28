@@ -256,6 +256,92 @@ async function syncSaleOnSave(saleDoc, reqBody, existingData = null) {
       });
       const hasPriceChanges = Object.keys(orderPriceMap).length > 0;
 
+      // Build LC No change map only when editing an existing order (existingData present)
+      // so old/existing general sales are never altered unless LC No actually changes during an edit.
+      const oldOrderLcMap = {};
+      const oldTopLc = (existingData?.lcNo || '').trim();
+      if (existingData) {
+        (existingData.items || []).forEach((item, pIdx) => {
+          const pName = (item.productName || item.product || '').trim().toLowerCase();
+          if (item.brandEntries && item.brandEntries.length > 0) {
+            item.brandEntries.forEach((be, bIdx) => {
+              const bName = (be.brand || be.brandName || '').trim().toLowerCase();
+              const lc = (be.lcNo || item.lcNo || oldTopLc || '').trim();
+              if (pName) {
+                oldOrderLcMap[`${pName}_${bName}`] = lc;
+                if (oldOrderLcMap[pName] === undefined) oldOrderLcMap[pName] = lc;
+              }
+              oldOrderLcMap[`__idx_${pIdx}_${bIdx}`] = lc;
+            });
+          } else {
+            const bName = (item.brand || item.brandName || '').trim().toLowerCase();
+            const lc = (item.lcNo || oldTopLc || '').trim();
+            if (pName) {
+              oldOrderLcMap[`${pName}_${bName}`] = lc;
+              if (oldOrderLcMap[pName] === undefined) oldOrderLcMap[pName] = lc;
+            }
+            oldOrderLcMap[`__idx_${pIdx}_0`] = lc;
+          }
+        });
+      }
+
+      const changedLcMap = {};
+      const oldToNewLcMap = {};
+      let hasLcChanges = false;
+      const newTopLc = (reqBody.lcNo || '').trim();
+      const topLcChanged = Boolean(existingData && newTopLc && newTopLc.toLowerCase() !== oldTopLc.toLowerCase());
+      if (topLcChanged) {
+        hasLcChanges = true;
+        if (oldTopLc) oldToNewLcMap[oldTopLc.toLowerCase()] = newTopLc;
+      }
+
+      if (existingData) {
+        (reqBody.items || []).forEach((item, pIdx) => {
+          const pName = (item.productName || item.product || '').trim().toLowerCase();
+          if (item.brandEntries && item.brandEntries.length > 0) {
+            item.brandEntries.forEach((be, bIdx) => {
+              const bName = (be.brand || be.brandName || '').trim().toLowerCase();
+              const newLc = (be.lcNo || item.lcNo || newTopLc || '').trim();
+              const prevLc = (
+                oldOrderLcMap[`${pName}_${bName}`] !== undefined
+                  ? oldOrderLcMap[`${pName}_${bName}`]
+                  : (oldOrderLcMap[`__idx_${pIdx}_${bIdx}`] !== undefined
+                      ? oldOrderLcMap[`__idx_${pIdx}_${bIdx}`]
+                      : (oldOrderLcMap[pName] !== undefined ? oldOrderLcMap[pName] : oldTopLc))
+              ).trim();
+
+              if (newLc && newLc.toLowerCase() !== prevLc.toLowerCase()) {
+                if (pName) {
+                  changedLcMap[`${pName}_${bName}`] = newLc;
+                  if (changedLcMap[pName] === undefined) changedLcMap[pName] = newLc;
+                }
+                if (prevLc) oldToNewLcMap[prevLc.toLowerCase()] = newLc;
+                hasLcChanges = true;
+              }
+            });
+          } else {
+            const bName = (item.brand || item.brandName || '').trim().toLowerCase();
+            const newLc = (item.lcNo || newTopLc || '').trim();
+            const prevLc = (
+              oldOrderLcMap[`${pName}_${bName}`] !== undefined
+                ? oldOrderLcMap[`${pName}_${bName}`]
+                : (oldOrderLcMap[`__idx_${pIdx}_0`] !== undefined
+                    ? oldOrderLcMap[`__idx_${pIdx}_0`]
+                    : (oldOrderLcMap[pName] !== undefined ? oldOrderLcMap[pName] : oldTopLc))
+            ).trim();
+
+            if (newLc && newLc.toLowerCase() !== prevLc.toLowerCase()) {
+              if (pName) {
+                changedLcMap[`${pName}_${bName}`] = newLc;
+                if (changedLcMap[pName] === undefined) changedLcMap[pName] = newLc;
+              }
+              if (prevLc) oldToNewLcMap[prevLc.toLowerCase()] = newLc;
+              hasLcChanges = true;
+            }
+          }
+        });
+      }
+
       // Find target customer for this order
       let targetCustomerDoc = null;
       let allCustomerDocs = null;
@@ -283,6 +369,7 @@ async function syncSaleOnSave(saleDoc, reqBody, existingData = null) {
           })
         : [];
       const linkedSales = [];
+      const updatedLinkedSales = [];
       const linkedInvoices = new Set();
       if (orderNo) linkedInvoices.add(orderNo);
       if (orderId) linkedInvoices.add(orderId);
@@ -393,9 +480,71 @@ async function syncSaleOnSave(saleDoc, reqBody, existingData = null) {
             }
           }
 
+          if (hasLcChanges) {
+            (sData.items || []).forEach(sItem => {
+              const pName = (sItem.productName || sItem.product || '').trim().toLowerCase();
+              if (sItem.brandEntries && sItem.brandEntries.length > 0) {
+                sItem.brandEntries.forEach(be => {
+                  const bName = (be.brand || be.brandName || '').trim().toLowerCase();
+                  const curLc = (be.lcNo || sItem.lcNo || sData.lcNo || '').trim();
+                  const mappedNewLc =
+                    changedLcMap[`${pName}_${bName}`] ||
+                    changedLcMap[pName] ||
+                    (curLc ? oldToNewLcMap[curLc.toLowerCase()] : undefined) ||
+                    (topLcChanged ? newTopLc : undefined);
+                  if (mappedNewLc && (be.lcNo || '').trim() !== mappedNewLc) {
+                    be.lcNo = mappedNewLc;
+                    saleModified = true;
+                  }
+                });
+                if (sItem.lcNo) {
+                  const curItemLc = sItem.lcNo.trim();
+                  const mappedItemLc =
+                    changedLcMap[pName] ||
+                    oldToNewLcMap[curItemLc.toLowerCase()] ||
+                    (topLcChanged ? newTopLc : undefined);
+                  if (mappedItemLc && curItemLc !== mappedItemLc) {
+                    sItem.lcNo = mappedItemLc;
+                    saleModified = true;
+                  }
+                }
+              } else {
+                const bName = (sItem.brand || sItem.brandName || '').trim().toLowerCase();
+                const curLc = (sItem.lcNo || sData.lcNo || '').trim();
+                const mappedNewLc =
+                  changedLcMap[`${pName}_${bName}`] ||
+                  changedLcMap[pName] ||
+                  (curLc ? oldToNewLcMap[curLc.toLowerCase()] : undefined) ||
+                  (topLcChanged ? newTopLc : undefined);
+                if (mappedNewLc && (sItem.lcNo || '').trim() !== mappedNewLc) {
+                  sItem.lcNo = mappedNewLc;
+                  saleModified = true;
+                }
+              }
+            });
+
+            const curTopSaleLc = (sData.lcNo || '').trim();
+            if (topLcChanged && curTopSaleLc !== newTopLc) {
+              sData.lcNo = newTopLc;
+              saleModified = true;
+            } else if (curTopSaleLc && oldToNewLcMap[curTopSaleLc.toLowerCase()]) {
+              const mappedTop = oldToNewLcMap[curTopSaleLc.toLowerCase()];
+              if (curTopSaleLc !== mappedTop) {
+                sData.lcNo = mappedTop;
+                saleModified = true;
+              }
+            }
+          }
+
           if (saleModified) {
-            await Sale.findByIdAndUpdate(sDoc._id, {
+            const updatedDoc = await Sale.findByIdAndUpdate(sDoc._id, {
               data: encryptData(sData)
+            }, { returnDocument: 'after' });
+            updatedLinkedSales.push({
+              ...sData,
+              _id: sDoc._id,
+              createdAt: updatedDoc?.createdAt || sDoc.createdAt,
+              updatedAt: updatedDoc?.updatedAt || new Date()
             });
           }
 
@@ -465,6 +614,7 @@ async function syncSaleOnSave(saleDoc, reqBody, existingData = null) {
         }
       }
 
+      return { updatedLinkedSales };
     } else {
       // General Sale or Border Sale
       const targetCustId = (reqBody.customerId || (reqBody.customer && reqBody.customer._id) || '').toString().trim();

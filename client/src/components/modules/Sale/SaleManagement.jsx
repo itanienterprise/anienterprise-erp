@@ -2595,6 +2595,9 @@ const SaleManagement = ({
                 }
 
                 // Invalidate dependent background data
+                if (editingId && saleType === 'Order') {
+                    queryClient.invalidateQueries({ queryKey: QUERY_KEYS.sales });
+                }
                 queryClient.invalidateQueries({ queryKey: QUERY_KEYS.stock });
                 queryClient.invalidateQueries({ queryKey: QUERY_KEYS.warehouses });
                 queryClient.invalidateQueries({ queryKey: ['customers'] });

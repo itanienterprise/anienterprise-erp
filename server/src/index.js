@@ -5436,9 +5436,13 @@ apiRouter.put('/api/sales/:id', async (req, res) => {
       data: encryptedData
     }, { returnDocument: 'after' });
 
-    // Synchronize customer salesHistory before responding so Customer CRM reflects edits immediately
+    // Synchronize customer salesHistory (and linked General Sales on Order edit) before responding
+    let updatedLinkedSales = [];
     try {
-      await syncSaleOnSave(updatedSale, req.body, existingData);
+      const syncResult = await syncSaleOnSave(updatedSale, req.body, existingData);
+      if (Array.isArray(syncResult?.updatedLinkedSales)) {
+        updatedLinkedSales = syncResult.updatedLinkedSales;
+      }
     } catch (cascadeErr) {
       console.error('Error auto-updating customer sales history on sale/order update:', cascadeErr);
     }
@@ -5465,6 +5469,16 @@ apiRouter.put('/api/sales/:id', async (req, res) => {
           matchedAny = true;
           return { ...s, ...returnedSale };
         }
+        if (updatedLinkedSales.length > 0) {
+          const linkedMatch = updatedLinkedSales.find(ls => {
+            const lsId = String(ls._id || ls.id || '');
+            const lsInv = String(ls.invoiceNo || '').trim().toUpperCase();
+            return (lsId && sId === lsId) || (lsInv && sInv === lsInv);
+          });
+          if (linkedMatch) {
+            return { ...s, ...linkedMatch };
+          }
+        }
         return s;
       });
       if (!matchedAny) {
@@ -5479,6 +5493,13 @@ apiRouter.put('/api/sales/:id', async (req, res) => {
       sale: returnedSale,
       preserveSalesCache: true
     });
+    for (const linkedSale of updatedLinkedSales) {
+      broadcastUpdate('sales', 'update', {
+        id: linkedSale._id,
+        sale: linkedSale,
+        preserveSalesCache: true
+      });
+    }
 
     res.json(returnedSale);
   } catch (err) {

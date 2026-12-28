@@ -1110,12 +1110,12 @@ function IPManagement({
         setFormData(prev => {
             const newData = { ...prev, [name]: value };
 
-            // Auto matich add 120 days from opening date
+            // Automatically add 120 days from opening date
             if (name === 'openingDate' && value) {
                 const openDate = new Date(value);
                 if (!isNaN(openDate.getTime())) {
                     const closeDate = new Date(openDate);
-                    closeDate.setDate(closeDate.getDate() + 121);
+                    closeDate.setDate(closeDate.getDate() + 120);
                     newData.closeDate = closeDate.toISOString().split('T')[0];
                     newData.isExtended = false;
                 }
@@ -1128,7 +1128,7 @@ function IPManagement({
                     if (!isNaN(openDate.getTime()) && !isNaN(closeDateObj.getTime())) {
                         const diffMs = closeDateObj.getTime() - openDate.getTime();
                         const diffDays = Math.round(diffMs / (1000 * 60 * 60 * 24));
-                        if (diffDays > 121) {
+                        if (diffDays > 120) {
                             newData.isExtended = true;
                         } else {
                             newData.isExtended = false;
