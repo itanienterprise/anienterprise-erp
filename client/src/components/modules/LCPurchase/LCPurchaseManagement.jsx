@@ -819,12 +819,9 @@ const LCPurchaseManagement = ({ currentUser, addNotification, refreshPendingIndi
                 return;
             }
 
-            // Generate purchase ID upon clicking save button (no hyphen, e.g. LCP0001)
-            const nextId = `LCP${String(records.length + 1).padStart(4, '0')}`;
-
+            // Let the server assign a strictly increasing, unique Purchase Deal ID (never reusing deleted IDs)
             const payload = {
                 ...formData,
-                purchaseId: nextId,
                 qty: purchaseQty,
                 rate: purchaseRate,
                 receivedQty: 0,
@@ -832,13 +829,14 @@ const LCPurchaseManagement = ({ currentUser, addNotification, refreshPendingIndi
                 status: 'Active',
                 createdBy: currentUser?.name || currentUser?.username || 'Admin'
             };
+            delete payload.purchaseId;
 
             const res = await axios.post(`${API_BASE_URL}/api/lc-purchases`, payload);
             const savedRecord = res.data || { ...payload, _id: Date.now().toString(), createdAt: new Date().toISOString() };
             setRecords(prev => [savedRecord, ...prev.filter(r => r._id !== savedRecord._id)]);
             queryClient.invalidateQueries({ queryKey: ['lcPurchases'] });
             if (addNotification) {
-                const createdPid = (savedRecord.purchaseId || nextId || '').replace(/-/g, '');
+                const createdPid = (savedRecord.purchaseId || '').replace(/-/g, '');
                 const userName = currentUser?.name || currentUser?.username || 'User';
                 addNotification(
                     'New Purchase Deal Created',
@@ -873,7 +871,12 @@ const LCPurchaseManagement = ({ currentUser, addNotification, refreshPendingIndi
                 setEditingRecord(null);
                 return;
             }
-            const nextId = `LCP${String(records.length + 1).padStart(4, '0')}`;
+            const maxExistingNum = (records || []).reduce((max, r) => {
+                const m = String(r.purchaseId || '').trim().match(/^LCP-?(\d+)$/i);
+                const n = m ? parseInt(m[1], 10) : 0;
+                return n > max ? n : max;
+            }, 0);
+            const nextId = `LCP${String(maxExistingNum + 1).padStart(4, '0')}`;
             const fallbackRecord = {
                 _id: Date.now().toString(),
                 ...formData,

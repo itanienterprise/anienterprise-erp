@@ -5689,12 +5689,51 @@ apiRouter.get('/api/purchase-receives', async (req, res) => {
   }
 });
 
+const sequenceCounterSchema = new mongoose.Schema({
+  _id: { type: String, required: true },
+  seq: { type: Number, default: 0 }
+}, { timestamps: true });
+const SequenceCounter = mongoose.models.SequenceCounter || mongoose.model('SequenceCounter', sequenceCounterSchema);
+
+const extractPrefixedSeqNum = (rawVal, prefix) => {
+  const raw = rawVal ? String(rawVal).trim() : '';
+  const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`^${escapedPrefix}-?(\\d+)$`, 'i');
+  const m = raw.match(re);
+  if (!m) return 0;
+  const n = parseInt(m[1], 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+
+const generateUniqueMonotonicId = async (Model, counterKey, fieldName, prefix, padLength = 4) => {
+  const docs = await Model.find({}, { data: 1 }).lean();
+  let maxNum = 0;
+  for (const doc of docs) {
+    const dec = doc.data ? decryptRecordWithUnwrap(doc.data) : doc;
+    const n = extractPrefixedSeqNum(dec && dec[fieldName], prefix);
+    if (n > maxNum) maxNum = n;
+  }
+  if (maxNum > 0) {
+    await SequenceCounter.findByIdAndUpdate(
+      counterKey,
+      { $max: { seq: maxNum } },
+      { upsert: true }
+    );
+  }
+  const counter = await SequenceCounter.findByIdAndUpdate(
+    counterKey,
+    { $inc: { seq: 1 } },
+    { upsert: true, returnDocument: 'after' }
+  );
+  const nextSeq = Math.max(maxNum + 1, counter?.seq || 1);
+  return `${prefix}${String(nextSeq).padStart(padLength, '0')}`;
+};
+
 // LC Purchase APIs
 apiRouter.post('/api/lc-purchases', async (req, res) => {
   try {
-    if (!req.body.purchaseId) {
-      req.body.purchaseId = await generateNextSequentialId(LCPurchase, 'purchaseId', 'LCP', 4);
-    }
+    // Always assign a strictly increasing, unique Purchase Deal ID on the server (never reuse deleted IDs)
+    req.body.purchaseId = await generateUniqueMonotonicId(LCPurchase, 'lc_purchase_id', 'purchaseId', 'LCP', 4);
     const encryptedData = encryptData(req.body);
     const newLCPurchase = new LCPurchase({ data: encryptedData });
     await newLCPurchase.save();
@@ -5780,6 +5819,22 @@ apiRouter.put('/api/lc-purchases/:id', async (req, res) => {
 
 apiRouter.delete('/api/lc-purchases/:id', async (req, res) => {
   try {
+    const existingDoc = await LCPurchase.findById(req.params.id).lean();
+    if (existingDoc) {
+      try {
+        const dec = existingDoc.data ? decryptRecordWithUnwrap(existingDoc.data) : existingDoc;
+        const deletedNum = extractPrefixedSeqNum(dec && dec.purchaseId, 'LCP');
+        if (deletedNum > 0) {
+          await SequenceCounter.findByIdAndUpdate(
+            'lc_purchase_id',
+            { $max: { seq: deletedNum } },
+            { upsert: true }
+          );
+        }
+      } catch (seqErr) {
+        console.warn('Could not preserve deleted LCPurchase sequence floor:', seqErr.message);
+      }
+    }
     await LCPurchase.findByIdAndDelete(req.params.id);
     invalidateMemoryCache('lc-purchases');
     broadcastUpdate('lc-purchases', 'delete', { _id: req.params.id });
