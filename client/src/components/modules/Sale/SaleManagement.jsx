@@ -380,7 +380,7 @@ const SaleManagement = ({
         }, 0);
     };
     const [showSaleFilterPanel, setShowSaleFilterPanel] = useState(false);
-    const [saleFilterSearch, setSaleFilterSearch] = useState({ companySearch: '', invoiceSearch: '', portSearch: '', productSearch: '', brandSearch: '', indCnfSearch: '', bdCnfSearch: '' });
+    const [saleFilterSearch, setSaleFilterSearch] = useState({ companySearch: '', invoiceSearch: '', lcSearch: '', portSearch: '', productSearch: '', brandSearch: '', indCnfSearch: '', bdCnfSearch: '' });
     const [activeFilterDropdown, setActiveFilterDropdown] = useState(null); // 'from', 'to', 'company', 'invoice', 'port', 'product', 'brand', 'indCnf', 'bdCnf'
     const [activeDropdown, setActiveDropdown] = useState(null);
     const [highlightedIndex, setHighlightedIndex] = useState(-1);
@@ -1065,7 +1065,14 @@ const SaleManagement = ({
     const saleFromDateFilterRef = useRef(null);
     const saleToDateFilterRef = useRef(null);
     const saleBrandFilterRef = useRef(null);
+    const saleLcFilterRef = useRef(null);
     const lcRef = useRef(null);
+
+    const normalizeLcFilterValues = (val) => {
+        if (Array.isArray(val)) return val.map(v => String(v || '').trim()).filter(Boolean);
+        if (typeof val === 'string' && val.trim()) return val.split(',').map(v => v.trim()).filter(Boolean);
+        return [];
+    };
 
     const toggleRowExpansion = (saleId) => {
         const sale = (sales || []).find(s => s._id === saleId) || (allSalesRecords || []).find(s => s._id === saleId);
@@ -1105,6 +1112,7 @@ const SaleManagement = ({
     const activeFilterCount = Object.entries(saleFilters).filter(([key, val]) => {
         if (key === 'quickRange') return val !== 'all' && val !== '';
         if (key === 'selectedMonth' || key === 'selectedYear') return false;
+        if (Array.isArray(val)) return val.length > 0;
         return val !== '';
     }).length;
 
@@ -1139,11 +1147,13 @@ const SaleManagement = ({
                 const inBdCnf = saleBdCnfFilterRef.current?.contains(event.target);
                 const inFromDate = saleFromDateFilterRef.current?.contains(event.target);
                 const inToDate = saleToDateFilterRef.current?.contains(event.target);
+                const inSaleLc = saleLcFilterRef.current?.contains(event.target);
                 const inLc = lcRef.current?.contains(event.target);
 
                 if (
                     (activeFilterDropdown === 'company' && !inCompany) ||
                     (activeFilterDropdown === 'invoice' && !inInvoice) ||
+                    (activeFilterDropdown === 'lcNo' && !inSaleLc) ||
                     (activeFilterDropdown === 'port' && !inPort) ||
                     (activeFilterDropdown === 'product' && !inProduct) ||
                     (activeFilterDropdown === 'brand' && !inBrand) ||
@@ -4871,6 +4881,26 @@ const SaleManagement = ({
                 }
             }
         }
+        // LC No (multi-select)
+        const selectedLcs = normalizeLcFilterValues(saleFilters.lcNo);
+        if (selectedLcs.length > 0) {
+            const saleLcSet = new Set();
+            if (sale.lcNo) saleLcSet.add(String(sale.lcNo).trim().toLowerCase());
+            (sale.items || []).forEach(item => {
+                if (item.lcNo) saleLcSet.add(String(item.lcNo).trim().toLowerCase());
+                (item.brandEntries || []).forEach(be => {
+                    if (be.lcNo) saleLcSet.add(String(be.lcNo).trim().toLowerCase());
+                });
+            });
+            const hasMatchingLc = selectedLcs.some(target => {
+                const tLow = target.toLowerCase();
+                for (const sLc of saleLcSet) {
+                    if (sLc === tLow || sLc.includes(tLow)) return true;
+                }
+                return false;
+            });
+            if (!hasMatchingLc) return false;
+        }
         // Company
         if (saleFilters.companyName) {
             const c = (sale.companyName || sale.customerName || '').toLowerCase();
@@ -5082,6 +5112,7 @@ const SaleManagement = ({
                     (saleFilters.quickRange && saleFilters.quickRange !== 'all') ||
                     saleFilters.startDate || saleFilters.endDate ||
                     saleFilters.companyName || saleFilters.invoiceNo ||
+                    normalizeLcFilterValues(saleFilters.lcNo).length > 0 ||
                     saleFilters.port || saleFilters.productName ||
                     saleFilters.brand || saleFilters.indCnf || saleFilters.bdCnf;
                 if (hasActiveFilter) {
@@ -5092,6 +5123,7 @@ const SaleManagement = ({
                         endDate: '',
                         companyName: '',
                         invoiceNo: '',
+                        lcNo: [],
                         port: '',
                         productName: '',
                         brand: '',
@@ -5200,8 +5232,8 @@ const SaleManagement = ({
                                                 onMouseDown={(e) => {
                                                     e.preventDefault();
                                                     localStorage.setItem('sale_quick_range_default', 'all');
-                                                    setSaleFilters({ quickRange: 'all', selectedMonth: new Date().getMonth() + 1, selectedYear: new Date().getFullYear(), startDate: '', endDate: '', companyName: '', invoiceNo: '', port: '', productName: '', brand: '', indCnf: '', bdCnf: '' });
-                                                    setSaleFilterSearch({ companySearch: '', invoiceSearch: '', portSearch: '', productSearch: '', brandSearch: '', indCnfSearch: '', bdCnfSearch: '' });
+                                                    setSaleFilters({ quickRange: 'all', selectedMonth: new Date().getMonth() + 1, selectedYear: new Date().getFullYear(), startDate: '', endDate: '', companyName: '', invoiceNo: '', lcNo: [], port: '', productName: '', brand: '', indCnf: '', bdCnf: '' });
+                                                    setSaleFilterSearch({ companySearch: '', invoiceSearch: '', lcSearch: '', portSearch: '', productSearch: '', brandSearch: '', indCnfSearch: '', bdCnfSearch: '' });
                                                     setActiveFilterDropdown(null);
                                                 }}
                                                 className="text-[11px] font-bold text-blue-600 hover:text-blue-700 uppercase tracking-widest transition-colors"
@@ -5571,6 +5603,124 @@ const SaleManagement = ({
                                                         </div>
                                                     </div>
                                                 )}
+
+                                                {/* Common LC No Multi-Select Filter */}
+                                                {(() => {
+                                                    const selectedLcs = normalizeLcFilterValues(saleFilters.lcNo);
+                                                    const selectedLcSet = new Set(selectedLcs.map(v => v.toLowerCase()));
+                                                    const toggleLcOption = (lcVal) => {
+                                                        const cleanVal = String(lcVal || '').trim();
+                                                        if (!cleanVal) return;
+                                                        setSaleFilters(prev => {
+                                                            const curr = normalizeLcFilterValues(prev.lcNo);
+                                                            const exists = curr.some(x => x.toLowerCase() === cleanVal.toLowerCase());
+                                                            const next = exists
+                                                                ? curr.filter(x => x.toLowerCase() !== cleanVal.toLowerCase())
+                                                                : [...curr, cleanVal];
+                                                            return { ...prev, lcNo: next };
+                                                        });
+                                                    };
+                                                    return (
+                                                        <div className="space-y-1.5 relative" ref={saleLcFilterRef}>
+                                                            <div className="flex items-center justify-between pl-1">
+                                                                <label className="text-[11px] font-bold text-gray-400 uppercase tracking-wider">LC NO</label>
+                                                                {selectedLcs.length > 0 && (
+                                                                    <span className="text-[10px] font-bold text-blue-600">{selectedLcs.length} selected</span>
+                                                                )}
+                                                            </div>
+                                                            {selectedLcs.length > 0 && (
+                                                                <div className="flex flex-wrap gap-1.5 pb-0.5">
+                                                                    {selectedLcs.map(lcVal => (
+                                                                        <span
+                                                                            key={lcVal}
+                                                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 border border-blue-200/70 text-blue-700 text-[11px] font-semibold"
+                                                                        >
+                                                                            <span>{lcVal}</span>
+                                                                            <button
+                                                                                type="button"
+                                                                                onMouseDown={(e) => {
+                                                                                    e.preventDefault();
+                                                                                    toggleLcOption(lcVal);
+                                                                                }}
+                                                                                className="text-blue-500 hover:text-blue-800 transition-colors"
+                                                                            >
+                                                                                <XIcon className="w-3 h-3" />
+                                                                            </button>
+                                                                        </span>
+                                                                    ))}
+                                                                </div>
+                                                            )}
+                                                            <div className="relative">
+                                                                <input autoComplete="off"
+                                                                    type="text"
+                                                                    value={saleFilterSearch.lcSearch || ''}
+                                                                    onChange={(e) => {
+                                                                        setSaleFilterSearch(prev => ({ ...prev, lcSearch: e.target.value }));
+                                                                        setActiveFilterDropdown('lcNo');
+                                                                    }}
+                                                                    onFocus={() => setActiveFilterDropdown('lcNo')}
+                                                                    placeholder={selectedLcs.length > 0 ? 'Add another LC No...' : 'Search LC No...'}
+                                                                    className="w-full px-4 py-2 bg-white border border-gray-100 rounded-xl text-sm focus:ring-2 focus:ring-blue-500/10 focus:border-blue-500 outline-none transition-all shadow-sm hover:border-gray-200 pr-14 placeholder:text-gray-300"
+                                                                />
+                                                                <div className="absolute right-3.5 top-1/2 -translate-y-1/2 flex items-center gap-2">
+                                                                    {(selectedLcs.length > 0 || saleFilterSearch.lcSearch) && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onMouseDown={(e) => {
+                                                                                e.preventDefault();
+                                                                                setSaleFilters(prev => ({ ...prev, lcNo: [] }));
+                                                                                setSaleFilterSearch(prev => ({ ...prev, lcSearch: '' }));
+                                                                                setActiveFilterDropdown(null);
+                                                                            }}
+                                                                            className="text-gray-400 hover:text-gray-600 transition-colors"
+                                                                        >
+                                                                            <XIcon className="w-4 h-4" />
+                                                                        </button>
+                                                                    )}
+                                                                    <SearchIcon className="w-4 h-4 text-gray-300 pointer-events-none" />
+                                                                </div>
+                                                            </div>
+                                                            {activeFilterDropdown === 'lcNo' && (() => {
+                                                                const allLcs = new Set();
+                                                                sales.forEach(s => {
+                                                                    if (s.lcNo && String(s.lcNo).trim() && String(s.lcNo).trim() !== '-') allLcs.add(String(s.lcNo).trim());
+                                                                    (s.items || []).forEach(it => {
+                                                                        if (it.lcNo && String(it.lcNo).trim() && String(it.lcNo).trim() !== '-') allLcs.add(String(it.lcNo).trim());
+                                                                        (it.brandEntries || []).forEach(be => {
+                                                                            if (be.lcNo && String(be.lcNo).trim() && String(be.lcNo).trim() !== '-') allLcs.add(String(be.lcNo).trim());
+                                                                        });
+                                                                    });
+                                                                });
+                                                                const options = [...allLcs].sort();
+                                                                const q = (saleFilterSearch.lcSearch || '').trim().toLowerCase();
+                                                                const filtered = options.filter(lc => lc.toLowerCase().includes(q));
+                                                                return filtered.length > 0 ? (
+                                                                    <div className="absolute z-[120] mt-1 w-full bg-white border border-gray-100 rounded-xl shadow-xl max-h-48 overflow-y-auto py-1">
+                                                                        {filtered.map(lcVal => {
+                                                                            const isSelected = selectedLcSet.has(lcVal.toLowerCase());
+                                                                            return (
+                                                                                <button
+                                                                                    key={lcVal}
+                                                                                    type="button"
+                                                                                    onMouseDown={(e) => {
+                                                                                        e.preventDefault();
+                                                                                        toggleLcOption(lcVal);
+                                                                                    }}
+                                                                                    className={`w-full px-4 py-2 text-left text-sm transition-colors font-medium flex items-center justify-between gap-2 ${isSelected ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-gray-700 hover:bg-blue-50'}`}
+                                                                                >
+                                                                                    <span className="truncate">{lcVal}</span>
+                                                                                    <span className={`w-4 h-4 rounded border flex items-center justify-center flex-shrink-0 text-[10px] ${isSelected ? 'bg-blue-600 border-blue-600 text-white' : 'border-gray-300'}`}>
+                                                                                        {isSelected ? '✓' : ''}
+                                                                                    </span>
+                                                                                </button>
+                                                                            );
+                                                                        })}
+                                                                    </div>
+                                                                ) : null;
+                                                            })()}
+                                                        </div>
+                                                    );
+                                                })()}
 
                                                 {/* Common Product Filter */}
                                                 <div className="space-y-1.5 relative" ref={saleProductFilterRef}>

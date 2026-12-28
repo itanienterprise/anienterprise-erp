@@ -334,14 +334,19 @@ const SalesReport = ({
 
         if (saleFilters.companyName && (sale.companyName || sale.customerName) !== saleFilters.companyName) return false;
         if (saleFilters.invoiceNo && sale.invoiceNo !== saleFilters.invoiceNo) return false;
-        if (saleFilters.lcNo) {
-            const targetLc = saleFilters.lcNo.trim().toLowerCase();
-            const matchesSaleLc = (sale.lcNo || '').trim().toLowerCase().includes(targetLc);
-            const matchesItemLc = (sale.items || []).some(item => {
-                if ((item.lcNo || '').trim().toLowerCase().includes(targetLc)) return true;
-                return (item.brandEntries || []).some(b => (b.lcNo || '').trim().toLowerCase().includes(targetLc));
+        const selectedLcs = Array.isArray(saleFilters.lcNo)
+            ? saleFilters.lcNo.map(x => String(x || '').trim().toLowerCase()).filter(Boolean)
+            : (saleFilters.lcNo ? String(saleFilters.lcNo).split(',').map(x => x.trim().toLowerCase()).filter(Boolean) : []);
+        if (selectedLcs.length > 0) {
+            const matchesAnyLc = selectedLcs.some(targetLc => {
+                const matchesSaleLc = (sale.lcNo || '').trim().toLowerCase().includes(targetLc);
+                const matchesItemLc = (sale.items || []).some(item => {
+                    if ((item.lcNo || '').trim().toLowerCase().includes(targetLc)) return true;
+                    return (item.brandEntries || []).some(b => (b.lcNo || '').trim().toLowerCase().includes(targetLc));
+                });
+                return matchesSaleLc || matchesItemLc;
             });
-            if (!matchesSaleLc && !matchesItemLc) return false;
+            if (!matchesAnyLc) return false;
         }
 
         // Exclude order records from non-Order sale type reports
@@ -470,8 +475,11 @@ const SalesReport = ({
         if (saleFilters.brandName) {
             flatItems = flatItems.filter(item => item.brand === saleFilters.brandName);
         }
-        if (saleFilters.lcNo) {
-            flatItems = flatItems.filter(item => (item.lcNo || '').toLowerCase().includes(saleFilters.lcNo.toLowerCase().trim()));
+        const selectedFlatLcs = Array.isArray(saleFilters.lcNo)
+            ? saleFilters.lcNo.map(x => String(x || '').trim().toLowerCase()).filter(Boolean)
+            : (saleFilters.lcNo ? String(saleFilters.lcNo).split(',').map(x => x.trim().toLowerCase()).filter(Boolean) : []);
+        if (selectedFlatLcs.length > 0) {
+            flatItems = flatItems.filter(item => selectedFlatLcs.some(t => (item.lcNo || '').toLowerCase().includes(t)));
         }
 
         // Recalculate spans and first flags for rendering
@@ -582,7 +590,10 @@ const SalesReport = ({
 
             if (saleFilters.productName && prod.toLowerCase() !== saleFilters.productName.trim().toLowerCase()) return;
             if (saleFilters.brand && brand.toLowerCase() !== saleFilters.brand.trim().toLowerCase()) return;
-            if (saleFilters.lcNo && !lc.toLowerCase().includes(saleFilters.lcNo.trim().toLowerCase())) return;
+            const selectedReportLcs = Array.isArray(saleFilters.lcNo)
+                ? saleFilters.lcNo.map(x => String(x || '').trim().toLowerCase()).filter(Boolean)
+                : (saleFilters.lcNo ? String(saleFilters.lcNo).split(',').map(x => x.trim().toLowerCase()).filter(Boolean) : []);
+            if (selectedReportLcs.length > 0 && !selectedReportLcs.some(t => lc.toLowerCase().includes(t))) return;
 
             const query = (searchQuery || '').toLowerCase().trim();
             if (query && !lc.toLowerCase().includes(query) && !prod.toLowerCase().includes(query) && !brand.toLowerCase().includes(query)) return;
@@ -614,7 +625,10 @@ const SalesReport = ({
 
                 if (saleFilters.productName && prod.toLowerCase() !== saleFilters.productName.trim().toLowerCase()) return;
                 if (saleFilters.brand && brand.toLowerCase() !== saleFilters.brand.trim().toLowerCase()) return;
-                if (saleFilters.lcNo && !lc.toLowerCase().includes(saleFilters.lcNo.trim().toLowerCase())) return;
+                const selectedReportLcs = Array.isArray(saleFilters.lcNo)
+                ? saleFilters.lcNo.map(x => String(x || '').trim().toLowerCase()).filter(Boolean)
+                : (saleFilters.lcNo ? String(saleFilters.lcNo).split(',').map(x => x.trim().toLowerCase()).filter(Boolean) : []);
+            if (selectedReportLcs.length > 0 && !selectedReportLcs.some(t => lc.toLowerCase().includes(t))) return;
 
                 const query = (searchQuery || '').toLowerCase().trim();
                 if (query && !lc.toLowerCase().includes(query) && !prod.toLowerCase().includes(query) && !brand.toLowerCase().includes(query)) return;
@@ -1303,11 +1317,11 @@ const SalesReport = ({
                                                                     setFilterDropdownOpen({ ...initialFilterDropdownState, lc: true });
                                                                 }}
                                                                 onFocus={() => setFilterDropdownOpen({ ...initialFilterDropdownState, lc: true })}
-                                                                placeholder={saleFilters.lcNo || "Search LC No..."}
-                                                                className={`w-full px-4 py-2.5 bg-white border border-gray-100 rounded-xl text-sm focus:ring-2 focus:ring-blue-500/10 focus:border-blue-500 outline-none transition-all shadow-sm hover:border-gray-200 pr-10 ${saleFilters.lcNo ? 'placeholder:text-gray-900 placeholder:font-semibold text-gray-900 font-semibold' : 'placeholder:text-gray-300'}`}
+                                                                placeholder={(Array.isArray(saleFilters.lcNo) ? saleFilters.lcNo.join(', ') : saleFilters.lcNo) || "Search LC No..."}
+                                                                className={`w-full px-4 py-2.5 bg-white border border-gray-100 rounded-xl text-sm focus:ring-2 focus:ring-blue-500/10 focus:border-blue-500 outline-none transition-all shadow-sm hover:border-gray-200 pr-10 ${(Array.isArray(saleFilters.lcNo) ? saleFilters.lcNo.length > 0 : Boolean(saleFilters.lcNo)) ? 'placeholder:text-gray-900 placeholder:font-semibold text-gray-900 font-semibold' : 'placeholder:text-gray-300'}`}
                                                             />
                                                             <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
-                                                                {saleFilters.lcNo && (
+                                                                {(Array.isArray(saleFilters.lcNo) ? saleFilters.lcNo.length > 0 : Boolean(saleFilters.lcNo)) && (
                                                                     <button
                                                                         type="button"
                                                                         onClick={() => {
@@ -1572,7 +1586,7 @@ const SalesReport = ({
                             <div className="flex flex-col gap-1.5">
                                 <div className="flex"><span className="font-bold text-gray-900 w-28">Date Range:</span> <span className="text-gray-900">{getDateRangeDisplay()}</span></div>
                                 {saleFilters.companyName && <div className="flex"><span className="font-bold text-gray-900 w-28">Customer:</span> <span className="text-gray-900">{saleFilters.companyName}</span></div>}
-                                {saleFilters.lcNo && <div className="flex"><span className="font-bold text-gray-900 w-28">LC No:</span> <span className="text-gray-900">{saleFilters.lcNo}</span></div>}
+                                {(Array.isArray(saleFilters.lcNo) ? saleFilters.lcNo.length > 0 : Boolean(saleFilters.lcNo)) && <div className="flex"><span className="font-bold text-gray-900 w-28">LC No:</span> <span className="text-gray-900">{Array.isArray(saleFilters.lcNo) ? saleFilters.lcNo.join(', ') : saleFilters.lcNo}</span></div>}
                             </div>
                             <div className="font-bold"><span className="text-gray-900">Printed on:</span> <span className="text-gray-900">{formatDate(new Date().toISOString().split('T')[0])}</span></div>
                         </div>
