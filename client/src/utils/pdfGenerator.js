@@ -85,8 +85,8 @@ const getCachedLogoWithWatermark = () => {
 // Preload logo and Fraunces font when browser is idle so even the first PDF opens fast
 if (typeof window !== 'undefined') {
     const warmPdfAssets = () => {
-        getCachedLogoDataUrl().catch(() => {});
-        preloadFrauncesFont().catch(() => {});
+        getCachedLogoDataUrl().catch(() => { });
+        preloadFrauncesFont().catch(() => { });
     };
     if (typeof window.requestIdleCallback === 'function') {
         window.requestIdleCallback(warmPdfAssets, { timeout: 4000 });
@@ -4695,11 +4695,11 @@ export const generateSalesReportPDF = async (reportData, filters, summary, saleT
                 1: { cellWidth: 20, halign: 'center', overflow: 'hidden' }, // Date
                 2: { cellWidth: 16, halign: 'center', overflow: 'hidden' }, // LC No
                 3: { cellWidth: 34, overflow: 'hidden' },                   // Importer
-                4: { cellWidth: 15, overflow: 'hidden' },                   // Port
+                4: { cellWidth: 18, overflow: 'hidden' },                   // Port
                 5: { cellWidth: 24, overflow: 'hidden' },                   // IND C&F
                 6: { cellWidth: 28, overflow: 'hidden' },                   // BD C&F
                 7: { cellWidth: 24, overflow: 'hidden' },                   // Party Name
-                8: { cellWidth: 43, overflow: 'hidden' },                   // Product
+                8: { cellWidth: 40, overflow: 'hidden' },                   // Product
                 9: { cellWidth: 20, halign: 'right', overflow: 'hidden' },  // Qty
                 10: { cellWidth: 12, halign: 'center', overflow: 'hidden' },// Truck
                 11: { cellWidth: 18, halign: 'right', overflow: 'hidden' }, // Price
