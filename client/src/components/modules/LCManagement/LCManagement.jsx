@@ -823,6 +823,38 @@ export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSales
     };
 
     // Calculate Consumptions
+    const resolveReceiptTruckNo = (s) => {
+        const directRaw = String(s.truckNo !== undefined && s.truckNo !== null && String(s.truckNo).trim() !== '' ? s.truckNo : (s.truck || '')).trim();
+        if (directRaw.length >= 4 && !/^\d{1,3}$/.test(directRaw)) return directRaw;
+
+        if (Array.isArray(costOfGoodsRecords) && costOfGoodsRecords.length > 0) {
+            const itemCogId = String(s.matchedCogId || '').trim();
+            const itemInv = String(s.invoiceNo || '').trim().toLowerCase();
+            const itemProd = String(s.productName || '').trim().toLowerCase();
+            const itemBrand = String(s.brand || '').trim().toLowerCase();
+
+            const matchedCog =
+                (itemCogId && costOfGoodsRecords.find(c =>
+                    String(c._id) === itemCogId && (!lcNoClean || !c.lcNo || cleanLc(c.lcNo) === lcNoClean)
+                )) ||
+                (itemInv && lcNoClean ? costOfGoodsRecords.find(c =>
+                    cleanLc(c.lcNo) === lcNoClean &&
+                    String(c.invoiceNo || '').trim().toLowerCase() === itemInv &&
+                    (!itemProd || !c.product || String(c.product).trim().toLowerCase() === itemProd) &&
+                    (!itemBrand || !c.brand || String(c.brand).trim().toLowerCase() === itemBrand)
+                ) : null) ||
+                (itemInv && lcNoClean ? costOfGoodsRecords.find(c =>
+                    cleanLc(c.lcNo) === lcNoClean &&
+                    String(c.invoiceNo || '').trim().toLowerCase() === itemInv
+                ) : null);
+
+            const cogTruck = String(matchedCog?.truckNo || '').trim();
+            if (cogTruck.length >= 4 && !/^\d{1,3}$/.test(cogTruck)) return cogTruck;
+        }
+
+        return directRaw;
+    };
+
     const receiptsMap = {};
     allStockRecords
         .filter(s => isStockLcMatch(s, lcNoClean, data) && isAcceptedStock(s))
@@ -831,7 +863,7 @@ export const ViewDetailsModal = ({ data, onClose, allStockRecords = [], allSales
             const rawDate = s.date || s.receiveDate || s.createdAt || '';
             const dateStr = typeof rawDate === 'string' && rawDate.includes('T') ? rawDate.split('T')[0] : rawDate;
 
-            const rawTruckStr = String(s.truckNo !== undefined && s.truckNo !== null && String(s.truckNo).trim() !== '' ? s.truckNo : (s.truck || '')).trim();
+            const rawTruckStr = resolveReceiptTruckNo(s);
             const totalLcTruckNum = parseFloat(s.totalLcTruck) || 0;
             const ownQty = getStockRecordOwnQtyKg(s, parseNum);
             const fallbackTotalQty = ownQty > 0 ? 0 : parseNum(s.totalLcQuantity);
