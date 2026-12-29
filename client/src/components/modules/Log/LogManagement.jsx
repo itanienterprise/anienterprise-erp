@@ -1468,7 +1468,7 @@ const LogManagement = ({ currentUser: _currentUser, addNotification }) => {
                     actionCount: 0,
                     lastAction: log.action || 'OPERATION',
                     lastModule: log.module || 'System',
-                    lastIp: log.ip || '127.0.0.1',
+                    lastIp: log.ip ? String(log.ip).split(',')[0].trim().replace(/^::ffff:/i, '') : '—',
                     timestamps: []
                 };
             }
@@ -2823,7 +2823,7 @@ const LogManagement = ({ currentUser: _currentUser, addNotification }) => {
                                                 {/* IP Address & Status */}
                                                 <td className="py-3 px-4 whitespace-nowrap">
                                                     <div className="font-mono text-xs text-slate-600">
-                                                        {log.ip || '127.0.0.1'}
+                                                        {log.ip ? String(log.ip).split(',')[0].trim().replace(/^::ffff:/i, '') : '—'}
                                                     </div>
                                                     {log.status === 'FAILED' ? (
                                                         <span className="inline-flex items-center gap-1 text-3xs font-semibold text-rose-600">
@@ -2974,7 +2974,7 @@ const LogManagement = ({ currentUser: _currentUser, addNotification }) => {
                                         {/* Card Footer: IP Address & Inspect Action */}
                                         <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs">
                                             <span className="font-mono text-[11px] text-slate-400">
-                                                IP: {log.ip || '127.0.0.1'}
+                                                IP: {log.ip ? String(log.ip).split(',')[0].trim().replace(/^::ffff:/i, '') : '—'}
                                             </span>
                                             <button
                                                 type="button"
@@ -3125,7 +3125,7 @@ const LogManagement = ({ currentUser: _currentUser, addNotification }) => {
                                     </div>
                                     <div>
                                         <span className="text-slate-400 font-semibold block text-3xs uppercase">IP Address</span>
-                                        <span className="text-slate-800 font-mono">{selectedLog.ip || '127.0.0.1'}</span>
+                                        <span className="text-slate-800 font-mono">{selectedLog.ip ? String(selectedLog.ip).split(',')[0].trim().replace(/^::ffff:/i, '') : '—'}</span>
                                     </div>
                                 </div>
 

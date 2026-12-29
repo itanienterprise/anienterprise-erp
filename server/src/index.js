@@ -2485,7 +2485,7 @@ apiRouter.use(async (req, res, next) => {
   }
 
   const reqBodySnapshot = sanitizePayload(req.body);
-  const clientIp = req.headers['x-forwarded-for'] || req.socket?.remoteAddress || req.ip || '';
+  const clientIp = getClientIp(req);
   const userAgent = req.headers['user-agent'] || '';
 
   let resBodyData = null;
@@ -10451,7 +10451,7 @@ apiRouter.post('/api/logs/client-action', async (req, res) => {
       return res.json({ success: true, count: 0 });
     }
 
-    const clientIp = req.headers['x-forwarded-for'] || req.socket?.remoteAddress || req.ip || '';
+    const clientIp = getClientIp(req);
     const rawUserAgent = req.headers['user-agent'] || '';
 
     // Simplify user agent
@@ -10630,7 +10630,7 @@ apiRouter.delete('/api/logs/clear', adminOnly, async (req, res) => {
       action: 'DELETE',
       actionCategory: 'SYSTEM',
       description: all ? 'Admin purged all activity logs' : `Admin cleared logs older than ${olderThanDays || 30} days (${result.deletedCount} deleted)`,
-      ip: req.headers['x-forwarded-for'] || req.socket?.remoteAddress || req.ip || '',
+      ip: getClientIp(req),
       method: 'DELETE',
       path: '/api/logs/clear',
       status: 'SUCCESS'

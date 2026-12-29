@@ -1012,7 +1012,13 @@ const logActivity = async (entry) => {
         if (entry.userId) docData.userId = entry.userId;
         if (entry.userRole) docData.userRole = entry.userRole;
         if (entry.displayName && entry.displayName !== entry.username) docData.displayName = entry.displayName;
-        if (entry.ip && entry.ip !== '127.0.0.1' && entry.ip !== '::1') docData.ip = entry.ip;
+        if (entry.ip) {
+            const cleanedIp = String(entry.ip)
+                .split(',')
+                .map(s => s.trim().replace(/^::ffff:/i, ''))
+                .find(s => s && s !== '127.0.0.1' && s !== '::1');
+            if (cleanedIp) docData.ip = cleanedIp;
+        }
         if (compactUserAgent) docData.userAgent = compactUserAgent;
         if (entry.method && entry.method !== 'CLICK') docData.method = entry.method;
         if (entry.path && entry.path !== '/') docData.path = entry.path;

@@ -1,4 +1,19 @@
 const crypto = require('crypto');
+const os = require('os');
+
+function getLocalNetworkIp() {
+  try {
+    const nets = os.networkInterfaces();
+    for (const name of Object.keys(nets)) {
+      for (const net of nets[name] || []) {
+        if (net.family === 'IPv4' && !net.internal && net.address) {
+          return net.address;
+        }
+      }
+    }
+  } catch (e) { }
+  return '';
+}
 
 /**
  * Constant-time safe string comparison to prevent timing attacks
@@ -12,20 +27,42 @@ function safeCompare(a, b) {
 }
 
 /**
- * Extract clean client IP address (Cloudflare CF-Connecting-IP -> X-Forwarded-For -> socket)
+ * Extract clean client IP address (CF-Connecting-IP -> True-Client-IP -> X-Real-IP -> X-Forwarded-For -> req.ip -> socket)
  */
 function getClientIp(req) {
-  const cfIp = req.headers['cf-connecting-ip'];
-  if (cfIp && typeof cfIp === 'string') {
-    const cleanCf = cfIp.trim().replace(/^::ffff:/, '');
-    if (cleanCf) return cleanCf;
+  const normalize = (val) => String(val || '').trim().replace(/^::ffff:/i, '');
+  const isLoopback = (ip) => !ip || ip === '127.0.0.1' || ip === '::1' || ip === '0:0:0:0:0:0:0:1';
+
+  const directHeaders = [
+    req.headers['cf-connecting-ip'],
+    req.headers['true-client-ip'],
+    req.headers['x-real-ip']
+  ];
+  for (const h of directHeaders) {
+    if (h && typeof h === 'string') {
+      const clean = normalize(h.split(',')[0]);
+      if (clean && !isLoopback(clean)) return clean;
+    }
   }
+
   const forwarded = req.headers['x-forwarded-for'];
   if (forwarded) {
-    const first = forwarded.split(',')[0].trim();
-    if (first) return first.replace(/^::ffff:/, '');
+    const rawList = Array.isArray(forwarded) ? forwarded.join(',') : String(forwarded);
+    const parts = rawList.split(',').map(normalize).filter(Boolean);
+    const publicIp = parts.find(ip => !isLoopback(ip));
+    if (publicIp) return publicIp;
+    if (parts[0]) return parts[0];
   }
-  return (req.socket?.remoteAddress || req.ip || '').replace(/^::ffff:/, '');
+
+  const reqIp = normalize(req.ip);
+  if (reqIp && !isLoopback(reqIp)) return reqIp;
+
+  const sockIp = normalize(req.socket?.remoteAddress);
+  if (sockIp && !isLoopback(sockIp)) return sockIp;
+
+  // For local loopback connections (localhost dev), resolve this machine's LAN IPv4 (e.g. 192.168.x.x)
+  const lanIp = getLocalNetworkIp();
+  return lanIp || sockIp || reqIp || '';
 }
 
 /**
