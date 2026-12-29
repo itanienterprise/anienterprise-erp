@@ -103,7 +103,7 @@ const CnF = ({
         cnf_location_full: '',
         contactPerson: '',
         email: '',
-        phone: '+880',
+        phone: moduleType === 'Indian' ? '' : '+880',
         uom: 'QTY',
         commission: '',
         status: 'Active'
@@ -1263,8 +1263,12 @@ const CnF = ({
         const { name } = e.target;
         let { value } = e.target;
         if (name === 'phone') {
-            if (!value.startsWith('+880')) value = '+880' + value.replace(/^\+880?/, '');
-            if (value.length <= 14) setFormData(prev => ({ ...prev, [name]: value }));
+            if (moduleType === 'Indian') {
+                if (value.length <= 20) setFormData(prev => ({ ...prev, [name]: value }));
+            } else {
+                if (!value.startsWith('+880')) value = '+880' + value.replace(/^\+880?/, '');
+                if (value.length <= 14) setFormData(prev => ({ ...prev, [name]: value }));
+            }
             return;
         }
         setFormData(prev => ({ ...prev, [name]: value }));
@@ -1285,7 +1289,12 @@ const CnF = ({
             showToast('error', 'Forbidden: Account managers are not allowed to register C&F agents.');
             return;
         }
-        if (formData.phone.length !== 14) {
+        if (moduleType === 'Indian') {
+            if (formData.phone.length > 20) {
+                showToast('error', 'Phone number must be at most 20 characters long.');
+                return;
+            }
+        } else if (formData.phone.length !== 14) {
             showToast('error', 'Phone number must be exactly 14 characters long.');
             return;
         }
@@ -1335,7 +1344,7 @@ const CnF = ({
             cnf_location_full: '',
             contactPerson: '',
             email: '',
-            phone: '+880',
+            phone: moduleType === 'Indian' ? '' : '+880',
             uom: 'QTY',
             commission: '',
             status: 'Active'
@@ -1351,7 +1360,7 @@ const CnF = ({
             cnf_location_full: cnf.address || '',
             contactPerson: cnf.contactPerson || '',
             email: cnf.email || '',
-            phone: cnf.phone || '+880',
+            phone: cnf.phone || (moduleType === 'Indian' ? '' : '+880'),
             uom: cnf.uom || cnf.commissionType || 'QTY',
             commission: cnf.commission || '',
             status: cnf.status || 'Active'
@@ -1481,7 +1490,7 @@ const CnF = ({
                         <div className="cnf-form-field"><label className="cnf-form-label">Address</label><textarea name="cnf_location_full" value={formData.cnf_location_full} onChange={handleInputChange} required placeholder="Full Address" rows="1" className="cnf-form-textarea" /></div>
                         <div className="cnf-form-field"><label className="cnf-form-label">Contact Person</label><input type="text" name="contactPerson" value={formData.contactPerson} onChange={handleInputChange} required placeholder="Contact Name" className="cnf-form-input" /></div>
                         <div className="cnf-form-field"><label className="cnf-form-label">Email</label><input type="email" name="email" value={formData.email} onChange={handleInputChange} required placeholder="email@example.com" className="cnf-form-input" /></div>
-                        <div className="cnf-form-field"><label className="cnf-form-label">Phone</label><input type="tel" name="phone" value={formData.phone} onChange={handleInputChange} required className="cnf-form-input" /></div>
+                        <div className="cnf-form-field"><label className="cnf-form-label">Phone</label><input type="tel" name="phone" value={formData.phone} onChange={handleInputChange} maxLength={moduleType === 'Indian' ? 20 : 14} placeholder={moduleType === 'Indian' ? 'Phone Number' : '+880...'} required className="cnf-form-input" /></div>
                         <div className="cnf-form-field">
                             <label className="cnf-form-label">UOM</label>
                             <select name="uom" value={formData.uom} onChange={handleInputChange} className="cnf-form-select">
